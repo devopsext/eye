@@ -1671,8 +1671,7 @@ func (ae *ApplicationEngine) Train(frames []*ApplicationFrame, limits common.Dat
 	newFrames := []*ApplicationFrame{}
 	for _, f := range frames {
 
-		index := slices.Index(ae.stamps, f.stamp)
-		if index > -1 {
+		if slices.Contains(ae.stamps, f.stamp) {
 			continue
 		}
 		newFrames = append(newFrames, f)
@@ -1709,8 +1708,7 @@ func (ae *ApplicationEngine) Train(frames []*ApplicationFrame, limits common.Dat
 		outData = append(outData, vectors.outVec)
 
 		key := ae.weeklyMinuteKey(t)
-		index := slices.Index(ae.minutes, key)
-		if index == -1 {
+		if !slices.Contains(ae.minutes, key) {
 			ae.minutes = append(ae.minutes, key)
 		}
 	}
@@ -1779,7 +1777,7 @@ func (ae *ApplicationEngine) decodeV001(decoder *gob.Decoder, kinds []Applicatio
 	ae.stamps = engineFile.Stamps
 	ae.minutes = engineFile.Minutes
 
-	if utils.Contains(kinds, ApplicationEngineFileLoadKindData) {
+	if slices.Contains(kinds, ApplicationEngineFileLoadKindData) {
 
 		lstamps := len(engineFile.Stamps)
 		if lstamps != len(engineFile.Incoming.Data) ||
@@ -1792,7 +1790,7 @@ func (ae *ApplicationEngine) decodeV001(decoder *gob.Decoder, kinds []Applicatio
 		ae.outData = engineFile.Outgoing.Data
 	}
 
-	if utils.Contains(kinds, ApplicationEngineFileLoadKindForest) {
+	if slices.Contains(kinds, ApplicationEngineFileLoadKindForest) {
 		ae.inForest = engineFile.Incoming.Forest
 		ae.satForest = engineFile.Saturation.Forest
 		ae.outForest = engineFile.Outgoing.Forest
@@ -2202,14 +2200,14 @@ func (ae *ApplicationEngine) Exists(stamp common.Stamp) bool {
 	// If no shifts are configured, fall back to checking the exact timestamp
 	if len(ae.shiftWeights) == 0 {
 		key := ae.weeklyMinuteKey(t)
-		return slices.Index(ae.minutes, key) != -1
+		return slices.Contains(ae.minutes, key)
 	}
 
 	// Check if at least one shifted time bucket exists in recorded minutes
 	for _, sw := range ae.shiftWeights {
 		shiftedTime := t.Add(-sw.Shift)
 		key := ae.weeklyMinuteKey(shiftedTime)
-		if slices.Index(ae.minutes, key) != -1 {
+		if slices.Contains(ae.minutes, key) {
 			return true
 		}
 	}

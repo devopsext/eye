@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -18,9 +19,10 @@ import (
 )
 
 type HttpApplicationHandlerOptions struct {
-	Path   string
-	Page   string
-	Idents string
+	Path    string
+	Page    string
+	Idents  string
+	History string
 }
 
 type HttpApplicationHandlerDataPoint struct {
@@ -78,16 +80,22 @@ type HttpApplicationHandler struct {
 	wsUpgrader  websocket.Upgrader
 	datachannel chan HttpApplicationHandlerData
 	//
-	identMutex sync.Mutex
-	identMap   map[string]*HttpApplicationInfo
+	listMutex sync.Mutex
+	listMap   map[string]*HttpApplicationInfo
+	//
+	//
+	historyMutex    sync.Mutex
+	historyMap      map[string]map[common.Stamp]*HttpApplicationHandlerData
+	historyDuration time.Duration
 	//
 	reIdents *regexp.Regexp
 }
 
 const (
 	HttpApplicationHandlerWebsocketPath = "/ws"
-	HttpApplicationHandlerListPath      = "/list"
 	HttpApplicationHandlerActivePath    = "/active"
+	HttpApplicationHandlerListPath      = "/list"
+	HttpApplicationHandlerHistoryPath   = "/history"
 )
 
 // HttpApplicationHandlerDataPoint
@@ -142,6 +150,42 @@ func (h *HttpApplicationHandler) Start() {
 	go h.updateWsClients()
 }
 
+func (h *HttpApplicationHandler) updateHistory(data *HttpApplicationHandlerData) {
+
+	h.historyMutex.Lock()
+	defer h.historyMutex.Unlock()
+
+	stamp := common.TimeToStamp(data.Timestamp)
+
+	mIdent, ok := h.historyMap[data.Ident]
+	if !ok {
+		mIdent = make(map[common.Stamp]*HttpApplicationHandlerData)
+		mIdent[stamp] = data
+	} else {
+		mStamp, ok := mIdent[stamp]
+		if !ok {
+			mStamp = data
+		}
+		mIdent[stamp] = mStamp
+	}
+	// keep stamps only fresh data
+	if h.historyDuration > 0 {
+		m := make(map[common.Stamp]*HttpApplicationHandlerData)
+		minT := data.Timestamp.Add(-h.historyDuration)
+		minS := common.TimeToStamp(minT)
+		for s, v := range mIdent {
+			if s < minS {
+				continue
+			}
+			m[s] = v
+		}
+		h.historyMap[data.Ident] = m
+	} else {
+		h.historyMap[data.Ident] = mIdent
+	}
+
+}
+
 func (h *HttpApplicationHandler) Frame(frame common.ModelFrame) {
 
 	if utils.IsEmpty(frame) {
@@ -161,17 +205,17 @@ func (h *HttpApplicationHandler) Frame(frame common.ModelFrame) {
 
 	// fulfill applications
 
-	h.identMutex.Lock()
-	defer h.identMutex.Unlock()
+	h.listMutex.Lock()
+	defer h.listMutex.Unlock()
 
-	info := h.identMap[ident]
+	info := h.listMap[ident]
 	if info == nil {
 		info = &HttpApplicationInfo{}
 	}
 	info.Name = af.Name()
 	info.Kind = af.Kind()
 	info.Dimension = af.Dimension()
-	h.identMap[ident] = info
+	h.listMap[ident] = info
 
 	if h.reIdents != nil && !h.reIdents.MatchString(ident) {
 		return
@@ -290,6 +334,7 @@ func (h *HttpApplicationHandler) Frame(frame common.ModelFrame) {
 		}
 	}
 	h.datachannel <- data
+	h.updateHistory(&data)
 }
 
 func (h *HttpApplicationHandler) State(model common.Model, state common.ModelState) {
@@ -333,16 +378,19 @@ func (h *HttpApplicationHandler) handlePage(path string, w http.ResponseWriter) 
 		WebsocketPath string
 		ActivePath    string
 		ListPath      string
+		HistoryPath   string
 	}
 
 	websocketPath, _ := url.JoinPath(path, HttpApplicationHandlerWebsocketPath)
 	activePath, _ := url.JoinPath(path, HttpApplicationHandlerActivePath)
 	listPath, _ := url.JoinPath(path, HttpApplicationHandlerListPath)
+	historyPath, _ := url.JoinPath(path, HttpApplicationHandlerHistoryPath)
 
 	return pageTemplate.Execute(w, &tpl{
 		WebsocketPath: websocketPath,
 		ActivePath:    activePath,
 		ListPath:      listPath,
+		HistoryPath:   historyPath,
 	})
 }
 
@@ -398,31 +446,10 @@ func (h *HttpApplicationHandler) handleWebsocket(w http.ResponseWriter, r *http.
 	return nil
 }
 
-func (h *HttpApplicationHandler) handleList(w http.ResponseWriter) error {
-
-	h.identMutex.Lock()
-	defer h.identMutex.Unlock()
-
-	w.Header().Set("Content-Type", "application/json")
-
-	type response struct {
-		Applications map[string]*HttpApplicationInfo `json:"applications"`
-	}
-
-	data, err := json.Marshal(&response{
-		Applications: h.identMap,
-	})
-	if err != nil {
-		return err
-	}
-	_, err = w.Write(data)
-	return err
-}
-
 func (h *HttpApplicationHandler) handleActive(w http.ResponseWriter) error {
 
-	h.identMutex.Lock()
-	defer h.identMutex.Unlock()
+	h.listMutex.Lock()
+	defer h.listMutex.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
 
@@ -433,6 +460,92 @@ func (h *HttpApplicationHandler) handleActive(w http.ResponseWriter) error {
 	data, err := json.Marshal(&response{
 		Active: "",
 	})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
+}
+
+func (h *HttpApplicationHandler) handleList(w http.ResponseWriter) error {
+
+	h.listMutex.Lock()
+	defer h.listMutex.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+
+	type response struct {
+		Applications map[string]*HttpApplicationInfo `json:"applications"`
+	}
+
+	data, err := json.Marshal(&response{
+		Applications: h.listMap,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
+}
+
+func (h *HttpApplicationHandler) handleHistory(w http.ResponseWriter, r *http.Request) error {
+
+	h.historyMutex.Lock()
+	defer h.historyMutex.Unlock()
+
+	name := h.Name()
+
+	err := r.ParseForm()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("%s: Could not parse form: %v", name, err), http.StatusInternalServerError)
+		return err
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	application := r.Form.Get("application")
+	period := r.Form.Get("period")
+
+	response := []*HttpApplicationHandlerData{}
+
+	if !utils.IsEmpty(application) {
+
+		search := application
+		index := strings.Index(search, ".*")
+		if index == -1 {
+			search = fmt.Sprintf(".*%s", search)
+		}
+		re, err := regexp.Compile(search)
+		if err == nil {
+
+			duration := time.Duration(0)
+			if !utils.IsEmpty(period) {
+				p, err := strconv.Atoi(period)
+				if err == nil {
+					duration = time.Duration(p) * time.Second
+				}
+			}
+
+			minT := time.Now().UTC().Add(-duration)
+			minS := common.TimeToStamp(minT)
+
+			for k, v := range h.historyMap {
+
+				if !re.MatchString(k) {
+					continue
+				}
+
+				for s, d := range v {
+					if duration > 0 && s < minS {
+						continue
+					}
+					response = append(response, d)
+				}
+			}
+		}
+	}
+
+	data, err := json.Marshal(response)
 	if err != nil {
 		return err
 	}
@@ -458,10 +571,12 @@ func (h *HttpApplicationHandler) HandleHttpRequest(path string, w http.ResponseW
 	switch rest {
 	case HttpApplicationHandlerWebsocketPath:
 		return h.handleWebsocket(w, r)
-	case HttpApplicationHandlerListPath:
-		return h.handleList(w)
 	case HttpApplicationHandlerActivePath:
 		return h.handleActive(w)
+	case HttpApplicationHandlerListPath:
+		return h.handleList(w)
+	case HttpApplicationHandlerHistoryPath:
+		return h.handleHistory(w, r)
 	default:
 		return h.handlePage(path, w)
 	}
@@ -487,9 +602,19 @@ func NewHttpApplicationHandler(options HttpApplicationHandlerOptions, observabil
 	if !utils.IsEmpty(options.Idents) {
 		re, err := regexp.Compile(options.Idents)
 		if err != nil {
-			logger.Error("%s: Regxp is wrong, error: %s", name, err)
+			logger.Error("%s: Idents is wrong, error: %s", name, err)
 		}
 		reIdents = re
+	}
+
+	historyDuration := time.Duration(0)
+	if !utils.IsEmpty(options.History) {
+		d, err := common.ParseDuration(options.History)
+		if err != nil {
+			logger.Error("%s: History duration is wrong, error: %s", name, err)
+		} else {
+			historyDuration = d
+		}
 	}
 
 	return &HttpApplicationHandler{
@@ -504,8 +629,10 @@ func NewHttpApplicationHandler(options HttpApplicationHandlerOptions, observabil
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 		//
-		identMap:    make(map[string]*HttpApplicationInfo),
-		datachannel: make(chan HttpApplicationHandlerData),
-		reIdents:    reIdents,
+		listMap:         make(map[string]*HttpApplicationInfo),
+		historyMap:      make(map[string]map[common.Stamp]*HttpApplicationHandlerData),
+		historyDuration: historyDuration,
+		datachannel:     make(chan HttpApplicationHandlerData),
+		reIdents:        reIdents,
 	}
 }

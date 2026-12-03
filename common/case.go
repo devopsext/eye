@@ -77,7 +77,7 @@ func StringToCaseImpacts(impacts string) []CaseImpact {
 		}
 
 		i := StringToCaseImpact(s)
-		if !utils.Contains(r, i) {
+		if !slices.Contains(r, i) {
 			r = append(r, i)
 		}
 	}
@@ -125,7 +125,7 @@ func StringToCaseCategories(categories string) []CaseCategory {
 		}
 
 		c := StringToCaseCategory(s)
-		if !utils.Contains(r, c) {
+		if !slices.Contains(r, c) {
 			r = append(r, c)
 		}
 	}

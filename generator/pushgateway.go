@@ -229,7 +229,7 @@ func (pg *Pushgateway) save(values common.GeneratorValues, outdir string) error 
 
 	keys := []string{}
 	for _, vl := range values {
-		if !utils.Contains(keys, vl.Metric) {
+		if !slices.Contains(keys, vl.Metric) {
 			keys = append(keys, vl.Metric)
 		}
 	}

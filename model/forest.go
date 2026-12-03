@@ -371,8 +371,8 @@ func (fd *ForestModelDetections) anomalies() []common.ModelAnomaly {
 			return true
 		}
 
-		if !(utils.Contains(categories, d.verdict.Category()) &&
-			utils.Contains(impacts, d.verdict.Impact())) {
+		if !(slices.Contains(categories, d.verdict.Category()) &&
+			slices.Contains(impacts, d.verdict.Impact())) {
 			return true
 		}
 
@@ -512,14 +512,14 @@ func (fm *ForestModel) findHashes(names *common.Names, filter []string) []common
 				continue
 			}
 			for _, h := range hashes {
-				if utils.Contains(r, h) {
+				if slices.Contains(r, h) {
 					continue
 				}
 				r = append(r, h)
 			}
 
 		} else {
-			if utils.Contains(r, hash) {
+			if slices.Contains(r, hash) {
 				continue
 			}
 			r = append(r, hash)
@@ -601,7 +601,7 @@ func (fm *ForestModel) prepare(data common.DataSourceData, filter []common.Hash,
 			if !ok {
 				arr = []common.Hash{}
 			}
-			if !utils.Contains(arr, hash) {
+			if !slices.Contains(arr, hash) {
 				arr = append(arr, hash)
 			}
 			m[value] = arr
@@ -763,7 +763,7 @@ func (fm *ForestModel) train(data common.DataSourceData) ([]common.Hash, error) 
 
 					name := names.FindByHash(hash)
 					ident := fmt.Sprintf("%s/%s/%s", kind, dim, name)
-					hash := common.String2Hash32(ident)
+					hash := names.AddOrUpdate(ident)
 
 					// check existence
 					if _, exists := fm.trains.LoadOrStore(hash, true); exists {
@@ -928,7 +928,7 @@ func (fm *ForestModel) findSimilars(measurements *common.Measurements, found []*
 		similars := fm.findSimilar(measurements, hash, stamp)
 		for _, h := range similars {
 
-			if utils.Contains(r, h) {
+			if slices.Contains(r, h) {
 				continue
 			}
 
@@ -963,7 +963,7 @@ func (fm *ForestModel) eligibleDetection(d *ForestModelDetection) bool {
 	category := d.verdict.Category()
 	impact := d.verdict.Impact()
 	score := d.verdict.Score()
-	return utils.Contains(fm.categories, category) && utils.Contains(fm.impacts, impact) && fm.minScore <= score
+	return slices.Contains(fm.categories, category) && slices.Contains(fm.impacts, impact) && fm.minScore <= score
 }
 
 func (fm *ForestModel) setOneDetections(d *ForestModelDetection) {
@@ -1159,7 +1159,7 @@ func (fm *ForestModel) appDetect(ident string, hash common.Hash, appFrames []*fo
 		verdictFrames.Range(func(key, value any) bool {
 			hash := key.(common.Hash)
 			hostFrame, ok := value.(*ForestModelHostFrame)
-			if ok && utils.Contains(appFrame.Hosts(), hash) {
+			if ok && slices.Contains(appFrame.Hosts(), hash) {
 				verdictFrame.hosts = append(verdictFrame.hosts, hostFrame)
 			}
 			return true
@@ -1236,7 +1236,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 
 					name := names.FindByHash(hash)
 					ident := fmt.Sprintf("%s/%s/%s", kind, dim, name)
-					hash := common.String2Hash32(ident)
+					hash := names.AddOrUpdate(ident)
 
 					fm.logger.Debug("%s: App detecting %s (%d)", fm.Name(), ident, hash)
 
@@ -1361,22 +1361,20 @@ func (fm *ForestModel) Detect(data common.DataSourceData, onFrame common.ModelOn
 		for k, v := range detected {
 
 			n := names.FindByHash(k)
-			verdict := "none"
-			category := "none"
-			impact := "none"
-			score := "none"
+			what := " "
 			if !utils.IsEmpty(v.verdict) {
-				verdict = v.verdict.Name()
-				category = common.CaseCategoryToString(v.verdict.Category())
-				impact = common.CaseImpactToString(v.verdict.Impact())
-				score = fmt.Sprintf("%d", v.verdict.Score())
+				verdict := v.verdict.Name()
+				category := common.CaseCategoryToString(v.verdict.Category())
+				impact := common.CaseImpactToString(v.verdict.Impact())
+				score := fmt.Sprintf("%d", v.verdict.Score())
+				what = fmt.Sprintf(" (%s) %s %s/%s", score, verdict, category, impact)
 			}
 			deps := ""
 			if v.deps != nil {
 				deps = fmt.Sprintf(" (deps %d)", len(v.deps.Items()))
 			}
 			begin := common.StampToTime(v.begin)
-			fm.logger.Debug("%s: Found detection on %s %s%s: %s (%s / %s %s)", name, begin, n, deps, verdict, category, impact, score)
+			fm.logger.Debug("%s: Detected%s in %s%s (%d) at %s", name, what, n, deps, k, begin)
 		}
 	}
 	detectLen := len(detected)

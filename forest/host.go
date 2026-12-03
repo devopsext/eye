@@ -776,8 +776,7 @@ func (ae *HostEngine) Train(frames HostFrames, limits common.DataSourceDataLimit
 	newFrames := []*HostFrame{}
 	for _, f := range frames {
 
-		index := slices.Index(ae.stamps, f.stamp)
-		if index > -1 {
+		if slices.Contains(ae.stamps, f.stamp) {
 			continue
 		}
 		newFrames = append(newFrames, f)
@@ -801,8 +800,7 @@ func (ae *HostEngine) Train(frames HostFrames, limits common.DataSourceDataLimit
 		satData = append(satData, vectors.satVec)
 
 		key := ae.weeklyMinuteKey(t)
-		index := slices.Index(ae.minutes, key)
-		if index == -1 {
+		if !slices.Contains(ae.minutes, key) {
 			ae.minutes = append(ae.minutes, key)
 		}
 	}
@@ -846,7 +844,7 @@ func (ae *HostEngine) decodeV001(decoder *gob.Decoder, kinds []HostEngineFileLoa
 	ae.stamps = engineFile.Stamps
 	ae.minutes = engineFile.Minutes
 
-	if utils.Contains(kinds, HostEngineFileLoadKindData) {
+	if slices.Contains(kinds, HostEngineFileLoadKindData) {
 
 		lstamps := len(engineFile.Stamps)
 		if lstamps != len(engineFile.Saturation.Data) {
@@ -855,7 +853,7 @@ func (ae *HostEngine) decodeV001(decoder *gob.Decoder, kinds []HostEngineFileLoa
 		ae.satData = engineFile.Saturation.Data
 	}
 
-	if utils.Contains(kinds, HostEngineFileLoadKindForest) {
+	if slices.Contains(kinds, HostEngineFileLoadKindForest) {
 		ae.satForest = engineFile.Saturation.Forest
 	}
 
@@ -1058,14 +1056,14 @@ func (ae *HostEngine) Exists(stamp common.Stamp) bool {
 	// If no shifts are configured, fall back to checking the exact timestamp
 	if len(ae.shiftWeights) == 0 {
 		key := ae.weeklyMinuteKey(t)
-		return slices.Index(ae.minutes, key) != -1
+		return slices.Contains(ae.minutes, key)
 	}
 
 	// Check if at least one shifted time bucket exists in recorded minutes
 	for _, sw := range ae.shiftWeights {
 		shiftedTime := t.Add(-sw.Shift)
 		key := ae.weeklyMinuteKey(shiftedTime)
-		if slices.Index(ae.minutes, key) != -1 {
+		if slices.Contains(ae.minutes, key) {
 			return true
 		}
 	}

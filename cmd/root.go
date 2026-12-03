@@ -5,6 +5,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +88,7 @@ func Execute() {
 
 			stdoutOptions.Version = version
 			stdout = sreProvider.NewStdout(stdoutOptions)
-			if utils.Contains(rootOptions.Logs, "stdout") && stdout != nil {
+			if slices.Contains(rootOptions.Logs, "stdout") && stdout != nil {
 				stdout.SetCallerOffset(2)
 				logs.Register(stdout)
 			}
@@ -104,7 +105,7 @@ func Execute() {
 			// Metrics
 			/*prometheusMetricsOptions.Version = version
 			prometheus := sreProvider.NewPrometheusMeter(prometheusMetricsOptions, logs, stdout)
-			if utils.Contains(rootOptions.Metrics, "prometheus") && prometheus != nil {
+			if slices.Contains(rootOptions.Metrics, "prometheus") && prometheus != nil {
 				prometheus.StartInWaitGroup(&mainWG)
 				metrics.Register(prometheus)
 			}*/

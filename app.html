@@ -312,6 +312,75 @@
 
         let appDebounceTimer = null;
         let hostDebounceTimer = null;
+        let lastAppliedAppFilter = currentFilter;
+        let historyRequestSeq = 0;
+        let lastLoadedHistorySignature = '';
+
+        function resolveHistoryUrl(appFilter, periodSec) {
+            const params = new URLSearchParams({
+                application: appFilter,
+                period: String(periodSec)
+            });
+            if (currentKindFilter && currentKindFilter !== 'all') {
+                params.set('kind', currentKindFilter);
+            }
+            if (currentDimensionFilter && currentDimensionFilter !== 'all') {
+                params.set('dimension', currentDimensionFilter);
+            }
+            if (currentHostFilter) {
+                params.set('host', currentHostFilter);
+            }
+
+            let basePath = '{{.HistoryPath}}';
+            const sep = basePath.includes('?') ? '&' : '?';
+            return `${basePath}${sep}${params.toString()}`;
+        }
+
+        function extractHistoryMessages(payload) {
+            if (!payload) return [];
+            if (Array.isArray(payload)) return payload;
+            if (Array.isArray(payload.messages)) return payload.messages;
+            if (Array.isArray(payload.items)) return payload.items;
+            if (Array.isArray(payload.history)) return payload.history;
+            if (Array.isArray(payload.data)) return payload.data;
+            return [payload];
+        }
+
+        function normalizeTimestampMs(ts) {
+            if (ts === null || ts === undefined) return NaN;
+            if (typeof ts === 'number') {
+                return ts < 1e12 ? ts * 1000 : ts;
+            }
+            return new Date(ts).getTime();
+        }
+
+        function upsertSeriesPoint(series, pointData, incomingMs) {
+            const existingIndex = series.findIndex(pt => {
+                if (pt.time !== pointData.time) return false;
+                const ptMs = normalizeTimestampMs(pt.fullTimestamp);
+                if (!Number.isNaN(incomingMs) && !Number.isNaN(ptMs)) {
+                    return ptMs === incomingMs;
+                }
+                return true;
+            });
+
+            if (existingIndex > -1) {
+                series[existingIndex] = pointData;
+            } else {
+                series.push(pointData);
+            }
+
+            series.sort((a, b) => {
+                const aMs = normalizeTimestampMs(a.fullTimestamp);
+                const bMs = normalizeTimestampMs(b.fullTimestamp);
+                if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) return aMs - bMs;
+                return 0;
+            });
+
+            while (series.length > 200) {
+                series.shift();
+            }
+        }
 
         function hasSpecificKindOrDimensionSelected() {
             return currentKindFilter !== 'all' || currentDimensionFilter !== 'all';
@@ -548,6 +617,8 @@
 
         function clearAppAndHostFilters() {
             currentFilter = '';
+            lastAppliedAppFilter = '';
+            lastLoadedHistorySignature = '';
             currentHostFilter = '';
             const appInput = document.getElementById('applicationSearch');
             const hostInput = document.getElementById('hostSearch');
@@ -567,6 +638,8 @@
             const allowedApps = getAppsInCurrentKindAndDimension();
             if (currentFilter && allowedApps.length > 0 && !allowedApps.some(app => matchesFilter(app, currentFilter))) {
                 currentFilter = '';
+                lastAppliedAppFilter = '';
+                lastLoadedHistorySignature = '';
                 const appInput = document.getElementById('applicationSearch');
                 if (appInput) appInput.value = '';
             }
@@ -581,18 +654,28 @@
 
         function handleKindChange() {
             currentKindFilter = document.getElementById('kindSelect').value || 'all';
+            lastLoadedHistorySignature = '';
             updateKindAndDimensionComboboxes();
             pruneDownstreamAppAndHostFilters();
             syncHostInputWithAppFilter();
             applyFilterPipeline();
+            if (isAppFilterProvided()) {
+                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+            }
         }
 
         function handleDimensionChange() {
             currentDimensionFilter = document.getElementById('dimensionSelect').value || 'all';
+            lastLoadedHistorySignature = '';
             updateKindAndDimensionComboboxes();
             pruneDownstreamAppAndHostFilters();
             syncHostInputWithAppFilter();
             applyFilterPipeline();
+            if (isAppFilterProvided()) {
+                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+            }
         }
 
         function syncHostInputWithAppFilter() {
@@ -623,22 +706,87 @@
 
         function handleApplicationSearchInput() {
             clearTimeout(appDebounceTimer);
-            const appInput = document.getElementById('applicationSearch');
-            currentFilter = appInput ? appInput.value.trim() : '';
-            syncHostInputWithAppFilter();
-            applyFilterPipeline();
             appDebounceTimer = setTimeout(() => {
-                handleApplicationFilterChange();
-            }, 150);
+                applyApplicationFilterValue();
+            }, 500);
         }
 
         function handleApplicationFilterChange() {
             clearTimeout(appDebounceTimer);
+            applyApplicationFilterValue();
+        }
+
+        function applyApplicationFilterValue() {
             const appInput = document.getElementById('applicationSearch');
-            currentFilter = appInput ? appInput.value.trim() : '';
+            const nextFilter = appInput ? appInput.value.trim() : '';
+
+            if (nextFilter === lastAppliedAppFilter) {
+                return;
+            }
+
+            lastAppliedAppFilter = nextFilter;
+            currentFilter = nextFilter;
+            lastLoadedHistorySignature = '';
 
             syncHostInputWithAppFilter();
             applyFilterPipeline();
+
+            if (isAppFilterProvided()) {
+                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+            }
+        }
+
+        async function loadHistoryForSelectedPeriod(appFilter, periodSec) {
+            if (isPaused || !appFilter) return;
+
+            const signature = [
+                appFilter,
+                periodSec,
+                currentKindFilter,
+                currentDimensionFilter,
+                currentHostFilter
+            ].join('|');
+
+            if (signature === lastLoadedHistorySignature) {
+                return;
+            }
+
+            const reqId = ++historyRequestSeq;
+            try {
+                const url = resolveHistoryUrl(appFilter, periodSec);
+                const res = await fetch(url);
+                if (!res.ok || isPaused || reqId !== historyRequestSeq) return;
+
+                const rawJson = await res.json();
+                if (isPaused || reqId !== historyRequestSeq) return;
+
+                const messages = extractHistoryMessages(rawJson);
+                if (!Array.isArray(messages) || messages.length === 0) {
+                    lastLoadedHistorySignature = signature;
+                    return;
+                }
+
+                const sortedMessages = [...messages].sort((a, b) => {
+                    const aMs = normalizeTimestampMs(a && a.timestamp);
+                    const bMs = normalizeTimestampMs(b && b.timestamp);
+                    if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) return aMs - bMs;
+                    return 0;
+                });
+
+                sortedMessages.forEach(msg => {
+                    if (msg && typeof msg === 'object') {
+                        processIncomingMessage(msg, { batchMode: true });
+                    }
+                });
+
+                lastLoadedHistorySignature = signature;
+                syncHostInputWithAppFilter();
+                updateFilterLists();
+                refreshAllViews();
+            } catch (err) {
+                console.error('Failed to load historical data for period', err);
+            }
         }
 
         function handleHostSearchInput() {
@@ -651,7 +799,12 @@
         function handleHostFilterChange() {
             clearTimeout(hostDebounceTimer);
             currentHostFilter = document.getElementById('hostSearch').value.trim();
+            lastLoadedHistorySignature = '';
             applyFilterPipeline();
+            if (isAppFilterProvided()) {
+                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+            }
         }
 
         function handleTopToggleChange() {
@@ -1206,7 +1359,10 @@
                     if (hasSpecificKindOrDimensionSelected()) {
                         if (activeData.application && !currentFilter) {
                             currentFilter = activeData.application;
+                            lastAppliedAppFilter = currentFilter;
                             document.getElementById('applicationSearch').value = currentFilter;
+                            const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                            loadHistoryForSelectedPeriod(currentFilter, periodSec);
                         }
                         if (activeData.host && !currentHostFilter) {
                             currentHostFilter = activeData.host;
@@ -1267,6 +1423,10 @@
 
             setInterval(fetchApplications, 5000);
             await fetchApplications();
+            if (isAppFilterProvided()) {
+                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                await loadHistoryForSelectedPeriod(currentFilter, periodSec);
+            }
             refreshAllViews();
             connectWS();
         });
@@ -1814,11 +1974,17 @@
 
         function changeFilter() {
             currentFilter = document.getElementById('applicationSearch').value.trim();
+            lastAppliedAppFilter = currentFilter;
             currentHostFilter = document.getElementById('hostSearch').value.trim();
+            lastLoadedHistorySignature = '';
             const top5Enabled = document.getElementById('top5FilterToggle') ? document.getElementById('top5FilterToggle').checked : true;
             localStorage.setItem('top5FilterEnabled', top5Enabled);
             syncHostInputWithAppFilter();
             applyFilterPipeline();
+            if (isAppFilterProvided()) {
+                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
+                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+            }
         }
 
         function refreshAllViews() {
@@ -1968,9 +2134,15 @@
         }
 
         function changeTimeframe() {
-            const totalWindowSec = parseInt(document.getElementById('timeframeSelect').value);
+            const totalWindowSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
             maxDataPoints = Math.max(10, Math.floor(totalWindowSec / updateFreqSec));
+            lastLoadedHistorySignature = '';
             updateFilterLists();
+
+            if (isAppFilterProvided()) {
+                loadHistoryForSelectedPeriod(currentFilter, totalWindowSec);
+            }
+
             if (isVerdictFilterActive()) {
                 refreshAllViews();
             } else {
@@ -2188,12 +2360,13 @@
             applicationCache[appIdent].hosts.add(hostIdent);
             hostCache[hostIdent].apps.add(appIdent);
 
+            const incomingMs = normalizeTimestampMs(fullTimestamp);
+
             points.forEach(point => {
                 if (!hostCache[hostIdent].rawSeries[point.metric]) {
                     hostCache[hostIdent].rawSeries[point.metric] = [];
                 }
                 const series = hostCache[hostIdent].rawSeries[point.metric];
-                const existingIndex = series.findIndex(pt => pt.time === timeLabel);
                 const pointData = {
                     time: timeLabel,
                     fullTimestamp: fullTimestamp,
@@ -2203,18 +2376,41 @@
                     me: point.median,
                 };
 
-                if (existingIndex > -1) {
-                    series[existingIndex] = pointData;
-                } else {
-                    series.push(pointData);
-                    if (series.length > 200) {
-                        series.shift();
-                    }
-                }
+                upsertSeriesPoint(series, pointData, incomingMs);
                 updatedHostMetrics.add(point.metric);
             });
 
             return isNewHost || !hadLink;
+        }
+
+        function upsertAppVerdict(appIdent, verdictObj) {
+            if (!applicationCache[appIdent].verdicts) {
+                applicationCache[appIdent].verdicts = [];
+            }
+
+            const verdicts = applicationCache[appIdent].verdicts;
+            const incomingMs = normalizeTimestampMs(verdictObj.fullTimestamp || verdictObj.time);
+            const incomingName = verdictObj.verdict && verdictObj.verdict.name ? String(verdictObj.verdict.name) : '';
+
+            const existingIdx = verdicts.findIndex(item => {
+                const itemMs = normalizeTimestampMs(item.fullTimestamp || item.time);
+                const sameTime = (!Number.isNaN(incomingMs) && !Number.isNaN(itemMs))
+                    ? itemMs === incomingMs
+                    : item.time === verdictObj.time;
+                if (!sameTime) return false;
+
+                const itemName = item.verdict && item.verdict.name ? String(item.verdict.name) : '';
+                return incomingName ? itemName === incomingName : true;
+            });
+
+            if (existingIdx > -1) {
+                verdicts[existingIdx] = verdictObj;
+            } else {
+                verdicts.unshift(verdictObj);
+                if (verdicts.length > 50) {
+                    verdicts.pop();
+                }
+            }
         }
 
         function sendActiveFilterToWS(socket) {
@@ -2227,6 +2423,144 @@
                     application: currentFilter,
                     host: currentHostFilter
                 }));
+            }
+        }
+
+        function processIncomingMessage(v, options = {}) {
+            const batchMode = Boolean(options.batchMode);
+
+            if (v.model) {
+                setModel(v.model);
+            }
+
+            const appIdent = v.ident;
+            const hostIdent = v.host || null;
+            let kindDimChanged = ingestKindDimensionPayload(v, appIdent, hostIdent);
+
+            if (!appIdent) {
+                if (!batchMode && kindDimChanged) {
+                    updateFilterLists();
+                    refreshAllViews();
+                }
+                return;
+            }
+
+            const prevMatchingApps = batchMode ? null : new Set(getMatchingApps());
+
+            addApplication(appIdent);
+            const incomingMs = normalizeTimestampMs(v.timestamp);
+            const timeLabel = Number.isNaN(incomingMs)
+                ? new Date(v.timestamp).toLocaleTimeString()
+                : new Date(incomingMs).toLocaleTimeString();
+
+            if (v.points) {
+                v.points.forEach(point => {
+                    if (!applicationCache[appIdent].rawSeries[point.metric]) {
+                        applicationCache[appIdent].rawSeries[point.metric] = [];
+                    }
+
+                    const series = applicationCache[appIdent].rawSeries[point.metric];
+                    const pointData = {
+                        time: timeLabel,
+                        fullTimestamp: v.timestamp,
+                        val: point.value,
+                        up: point.max,
+                        lo: point.min,
+                        me: point.median,
+                    };
+
+                    upsertSeriesPoint(series, pointData, incomingMs);
+                });
+            }
+
+            const updatedHostMetrics = new Set();
+            let topologyChanged = false;
+            if (v.hosts) {
+                if (Array.isArray(v.hosts)) {
+                    v.hosts.forEach(hostObj => {
+                        if (hostObj) {
+                            if (ingestHostPoints(appIdent, hostObj.ident, hostObj.points, timeLabel, v.timestamp, updatedHostMetrics)) {
+                                topologyChanged = true;
+                            }
+                            if (ingestKindDimensionPayload(hostObj, appIdent, hostObj.ident)) {
+                                kindDimChanged = true;
+                            }
+                        }
+                    });
+                } else if (typeof v.hosts === 'object') {
+                    Object.entries(v.hosts).forEach(([key, val]) => {
+                        if (Array.isArray(val)) {
+                            if (ingestHostPoints(appIdent, key, val, timeLabel, v.timestamp, updatedHostMetrics)) {
+                                topologyChanged = true;
+                            }
+                        } else if (val && typeof val === 'object') {
+                            if (ingestHostPoints(appIdent, val.ident || key, val.points, timeLabel, v.timestamp, updatedHostMetrics)) {
+                                topologyChanged = true;
+                            }
+                            if (ingestKindDimensionPayload(val, appIdent, val.ident || key)) {
+                                kindDimChanged = true;
+                            }
+                        }
+                    });
+                }
+            }
+
+            if (v.verdict) {
+                const verdictObj = {
+                    time: timeLabel,
+                    fullTimestamp: v.timestamp,
+                    host: hostIdent || v.verdict.host || null,
+                    kind: v.kind || v.verdict.kind || null,
+                    dimension: v.dimension || v.verdict.dimension || null,
+                    verdict: v.verdict
+                };
+                upsertAppVerdict(appIdent, verdictObj);
+            }
+
+            if (batchMode) return;
+
+            const matchingApps = getMatchingApps();
+            const matchingSetChanged =
+                matchingApps.length !== prevMatchingApps.size ||
+                matchingApps.some(a => !prevMatchingApps.has(a));
+
+            if (topologyChanged || matchingSetChanged || kindDimChanged || v.verdict) {
+                syncHostInputWithAppFilter();
+                updateFilterLists();
+            }
+
+            if (matchingSetChanged) {
+                refreshAllViews();
+                return;
+            }
+
+            if (isAppFilterProvided() && matchingApps.includes(appIdent)) {
+                const showHostCharts = hasHostDataForMatchingApps();
+                const needsHostCardInit = showHostCharts &&
+                                          Array.from(updatedHostMetrics).some(m => isHostMetric(m) && !charts[m]) &&
+                                          (!maximizedChartKey || isHostMetric(maximizedChartKey));
+                if (needsHostCardInit) {
+                    initCharts();
+                } else {
+                    if (v.points) {
+                        v.points.forEach(point => {
+                            if (charts[point.metric]) {
+                                redrawChart(point.metric);
+                            }
+                        });
+                    }
+                    updatedHostMetrics.forEach(metric => {
+                        if (charts[metric]) {
+                            redrawChart(metric);
+                        }
+                    });
+                }
+
+                if (v.verdict) {
+                    rebuildVerdictTable();
+                }
+            } else if (v.verdict) {
+                rebuildVerdictTable();
             }
         }
 
@@ -2253,155 +2587,7 @@
             socket.onmessage = function(event) {
                 if (isPaused || ws !== socket) return;
                 const v = JSON.parse(event.data);
-
-                if (v.model) {
-                    setModel(v.model);
-                }
-
-                const appIdent = v.ident;
-                const hostIdent = v.host || null;
-                let kindDimChanged = ingestKindDimensionPayload(v, appIdent, hostIdent);
-
-                if (!appIdent) {
-                    if (kindDimChanged) {
-                        updateFilterLists();
-                        refreshAllViews();
-                    }
-                    return;
-                }
-
-                const prevMatchingApps = new Set(getMatchingApps());
-
-                addApplication(appIdent);
-                const timeLabel = new Date(v.timestamp).toLocaleTimeString();
-
-                if (v.points) {
-                    v.points.forEach(point => {
-                        if (!applicationCache[appIdent].rawSeries[point.metric]) {
-                            applicationCache[appIdent].rawSeries[point.metric] = [];
-                        }
-
-                        const series = applicationCache[appIdent].rawSeries[point.metric];
-                        const existingIndex = series.findIndex(pt => pt.time === timeLabel);
-                        const pointData = {
-                            time: timeLabel,
-                            fullTimestamp: v.timestamp,
-                            val: point.value,
-                            up: point.max,
-                            lo: point.min,
-                            me: point.median,
-                        };
-
-                        if (existingIndex > -1) {
-                            series[existingIndex] = pointData;
-                        } else {
-                            series.push(pointData);
-                            if (series.length > 200) {
-                                series.shift();
-                            }
-                        }
-                    });
-                }
-
-                const updatedHostMetrics = new Set();
-                let topologyChanged = false;
-                if (v.hosts) {
-                    if (Array.isArray(v.hosts)) {
-                        v.hosts.forEach(hostObj => {
-                            if (hostObj) {
-                                if (ingestHostPoints(appIdent, hostObj.ident, hostObj.points, timeLabel, v.timestamp, updatedHostMetrics)) {
-                                    topologyChanged = true;
-                                }
-                                if (ingestKindDimensionPayload(hostObj, appIdent, hostObj.ident)) {
-                                    kindDimChanged = true;
-                                }
-                            }
-                        });
-                    } else if (typeof v.hosts === 'object') {
-                        Object.entries(v.hosts).forEach(([key, val]) => {
-                            if (Array.isArray(val)) {
-                                if (ingestHostPoints(appIdent, key, val, timeLabel, v.timestamp, updatedHostMetrics)) {
-                                    topologyChanged = true;
-                                }
-                            } else if (val && typeof val === 'object') {
-                                if (ingestHostPoints(appIdent, val.ident || key, val.points, timeLabel, v.timestamp, updatedHostMetrics)) {
-                                    topologyChanged = true;
-                                }
-                                if (ingestKindDimensionPayload(val, appIdent, val.ident || key)) {
-                                    kindDimChanged = true;
-                                }
-                            }
-                        });
-                    }
-                }
-
-                if (v.verdict) {
-                    if (!applicationCache[appIdent].verdicts) {
-                        applicationCache[appIdent].verdicts = [];
-                    }
-                    const verdictObj = {
-                        time: timeLabel,
-                        fullTimestamp: v.timestamp,
-                        host: hostIdent || v.verdict.host || null,
-                        kind: v.kind || v.verdict.kind || null,
-                        dimension: v.dimension || v.verdict.dimension || null,
-                        verdict: v.verdict
-                    };
-
-                    const existingVerdictIdx = applicationCache[appIdent].verdicts.findIndex(item => item.time === timeLabel);
-                    if (existingVerdictIdx > -1) {
-                        applicationCache[appIdent].verdicts[existingVerdictIdx] = verdictObj;
-                    } else {
-                        applicationCache[appIdent].verdicts.unshift(verdictObj);
-                        if (applicationCache[appIdent].verdicts.length > 50) {
-                            applicationCache[appIdent].verdicts.pop();
-                        }
-                    }
-                }
-
-                const matchingApps = getMatchingApps();
-                const matchingSetChanged =
-                    matchingApps.length !== prevMatchingApps.size ||
-                    matchingApps.some(a => !prevMatchingApps.has(a));
-
-                if (topologyChanged || matchingSetChanged || kindDimChanged || v.verdict) {
-                    syncHostInputWithAppFilter();
-                    updateFilterLists();
-                }
-
-                if (matchingSetChanged) {
-                    refreshAllViews();
-                    return;
-                }
-
-                if (isAppFilterProvided() && matchingApps.includes(appIdent)) {
-                    const showHostCharts = hasHostDataForMatchingApps();
-                    const needsHostCardInit = showHostCharts &&
-                                              Array.from(updatedHostMetrics).some(m => isHostMetric(m) && !charts[m]) &&
-                                              (!maximizedChartKey || isHostMetric(maximizedChartKey));
-                    if (needsHostCardInit) {
-                        initCharts();
-                    } else {
-                        if (v.points) {
-                            v.points.forEach(point => {
-                                if (charts[point.metric]) {
-                                    redrawChart(point.metric);
-                                }
-                            });
-                        }
-                        updatedHostMetrics.forEach(metric => {
-                            if (charts[metric]) {
-                                redrawChart(metric);
-                            }
-                        });
-                    }
-
-                    if (v.verdict) {
-                        rebuildVerdictTable();
-                    }
-                } else if (v.verdict) {
-                    rebuildVerdictTable();
-                }
+                processIncomingMessage(v);
             };
 
             socket.onclose = function() {

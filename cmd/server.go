@@ -200,9 +200,10 @@ var httpHealthHandlerOptions = handler.HttpHealthHandlerOptions{
 }
 
 var httpApplicationHandlerOptions = handler.HttpApplicationHandlerOptions{
-	Path:   envGet("HTTP_APP_PATH", "/app,/app/").(string),
-	Page:   envStringExpand("HTTP_APP_PAGE", ""),
-	Idents: envStringExpand("HTTP_APP_IDENTS", ""),
+	Path:    envGet("HTTP_APP_PATH", "/app,/app/").(string),
+	Page:    envStringExpand("HTTP_APP_PAGE", ""),
+	Idents:  envStringExpand("HTTP_APP_IDENTS", ""),
+	History: envStringExpand("HTTP_APP_HISTORY", ""),
 }
 
 var httpInspectHandlerOptions = handler.HttpInspectHandlerOptions{
@@ -276,8 +277,9 @@ func NewServerCommand(wg *sync.WaitGroup) *cobra.Command {
 	flags.IntVar(&httpServerOptions.Timeout, "http-server-timeout", httpServerOptions.Timeout, "Http server timeout")
 
 	flags.StringVar(&httpHealthHandlerOptions.Path, "http-health-path", httpHealthHandlerOptions.Path, "Http health handler path")
-	flags.StringVar(&httpApplicationHandlerOptions.Path, "http-application-path", httpApplicationHandlerOptions.Path, "Http application handler path")
-	flags.StringVar(&httpApplicationHandlerOptions.Page, "http-application-page", httpApplicationHandlerOptions.Page, "Http application handler page")
+	flags.StringVar(&httpApplicationHandlerOptions.Path, "http-app-path", httpApplicationHandlerOptions.Path, "Http application handler path")
+	flags.StringVar(&httpApplicationHandlerOptions.Page, "http-app-page", httpApplicationHandlerOptions.Page, "Http application handler page")
+	flags.StringVar(&httpApplicationHandlerOptions.History, "http-app-history", httpApplicationHandlerOptions.History, "Http application handler history duration")
 	flags.StringVar(&httpInspectHandlerOptions.Path, "http-inspect-path", httpInspectHandlerOptions.Path, "Http inspect handler path")
 
 	// Prometheus long signals

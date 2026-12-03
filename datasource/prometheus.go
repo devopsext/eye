@@ -400,7 +400,7 @@ func (p *Prometheus) addUniqueKeys(keys []string, ma []map[string]string) []stri
 	for _, v := range ma {
 		mKeys := common.GetStringKeys(v)
 		for _, v2 := range mKeys {
-			if utils.Contains(keys, v2) {
+			if slices.Contains(keys, v2) {
 				continue
 			}
 			r = append(r, v2)
@@ -419,7 +419,7 @@ func (p *Prometheus) sliceCommonLabels(parent, labels map[string]string) []map[s
 		return r
 	}
 	for k, v := range labels {
-		if utils.Contains(pKeys, k) {
+		if slices.Contains(pKeys, k) {
 			continue
 		}
 		vv := common.RemoveEmptyStrings(strings.Split(v, ","))
@@ -463,7 +463,7 @@ func (p *Prometheus) loadDataOpts(opts toolsVendors.PrometheusOptions) (*common.
 		return nil, fmt.Errorf("got wrong status %s for %s", res.Status, opts.Query)
 	}
 
-	if !utils.Contains([]string{"vector", "matrix"}, res.Data.ResultType) {
+	if !slices.Contains([]string{"vector", "matrix"}, res.Data.ResultType) {
 		return nil, fmt.Errorf("supports only vector and matrix data for %s", opts.Query)
 	}
 
@@ -577,8 +577,7 @@ func (p *Prometheus) parseQuery(q string) (map[string]common.Labels, map[string]
 	setLabels := func(fs []metricsql.LabelFilter, lbs common.Labels, sgs common.SchemaSigns) {
 		for _, f := range fs {
 
-			index := slices.Index(skipLabels, f.Label)
-			if index >= 0 {
+			if slices.Contains(skipLabels, f.Label) {
 				continue
 			}
 			if f.IsRegexp {

@@ -1368,7 +1368,7 @@ func (as *ApplicationSignal) ContainsAny(hashes []Hash) bool {
 	hosts := as.Hosts()
 	for _, h := range hashes {
 
-		if as.hash == h || utils.Contains(hosts, h) {
+		if as.hash == h || slices.Contains(hosts, h) {
 			return true
 		}
 	}
@@ -1423,7 +1423,7 @@ func (as *ApplicationSignal) traffic(hosts []Hash, callback func(ahs *Applicatio
 			continue
 		}
 
-		if len(hosts) > 0 && !utils.Contains(hosts, hash) {
+		if len(hosts) > 0 && !slices.Contains(hosts, hash) {
 			continue
 		}
 
@@ -1494,7 +1494,7 @@ func (as *ApplicationSignal) latency(hosts []Hash, callback func(ahs *Applicatio
 			continue
 		}
 
-		if len(hosts) > 0 && !utils.Contains(hosts, hash) {
+		if len(hosts) > 0 && !slices.Contains(hosts, hash) {
 			continue
 		}
 
@@ -1537,7 +1537,7 @@ func (as *ApplicationSignal) errors(hosts []Hash, callback func(ahs *Application
 			continue
 		}
 
-		if len(hosts) > 0 && !utils.Contains(hosts, hash) {
+		if len(hosts) > 0 && !slices.Contains(hosts, hash) {
 			continue
 		}
 
@@ -1580,7 +1580,7 @@ func (as *ApplicationSignal) saturation(hosts []Hash, callback func(ahs *Applica
 			continue
 		}
 
-		if len(hosts) > 0 && !utils.Contains(hosts, hash) {
+		if len(hosts) > 0 && !slices.Contains(hosts, hash) {
 			continue
 		}
 
@@ -1811,7 +1811,7 @@ func (ms *Measurements) unsafeDependencies(stamp Stamp, parents []Hash, exclude 
 	// initialize parent dependencies
 	for _, h := range parents {
 		m.items[h] = nil
-		if !utils.Contains(exclude, h) {
+		if !slices.Contains(exclude, h) {
 			exclude = append(exclude, h)
 		}
 	}
@@ -1831,7 +1831,7 @@ func (ms *Measurements) unsafeDependencies(stamp Stamp, parents []Hash, exclude 
 
 				newparents := []Hash{}
 				for _, b := range backends {
-					if utils.Contains(exclude, b) {
+					if slices.Contains(exclude, b) {
 						continue
 					}
 					newparents = append(newparents, b)

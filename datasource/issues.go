@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -124,7 +125,7 @@ func (pi *PrometheusIssues) loadDataOpts(opts toolsVendors.PrometheusOptions) (*
 		return nil, fmt.Errorf("prometheus got wrong status %s", res.Status)
 	}
 
-	if !utils.Contains([]string{"vector", "matrix"}, res.Data.ResultType) {
+	if !slices.Contains([]string{"vector", "matrix"}, res.Data.ResultType) {
 		return nil, fmt.Errorf("prometheus supports only vector and matrix data")
 	}
 

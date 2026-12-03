@@ -10,7 +10,7 @@ require (
 	github.com/VictoriaMetrics/metricsql v0.87.4
 	github.com/devopsext/sre v0.7.6
 	github.com/devopsext/tools v0.21.0
-	github.com/devopsext/utils v0.4.8
+	github.com/devopsext/utils v0.4.9
 	github.com/e-XpertSolutions/go-iforest/v2 v2.0.0
 	github.com/go-co-op/gocron/v2 v2.22.0
 	github.com/go-playground/form v3.1.4+incompatible
