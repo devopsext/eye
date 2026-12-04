@@ -104,6 +104,32 @@
         .inline-legend input[type="checkbox"] { margin: 0; padding: 0; cursor: pointer; width: 13px; height: 13px; }
         .chart-container { position: relative; width: 100%; flex: 1; min-height: 180px; }
 
+        .chart-spinner-overlay {
+            position: absolute;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(1px);
+            z-index: 10;
+            border-radius: 4px;
+        }
+        .chart-spinner-overlay.active {
+            display: flex;
+        }
+        .chart-spinner {
+            width: 28px;
+            height: 28px;
+            border: 3px solid rgba(148, 163, 184, 0.35);
+            border-top-color: #38bdf8;
+            border-radius: 50%;
+            animation: chartSpin 0.8s linear infinite;
+        }
+        @keyframes chartSpin {
+            to { transform: rotate(360deg); }
+        }
+
         .splitter { background: var(--splitter-bg); cursor: col-resize; width: 8px; height: 100%; border-radius: 4px; transition: background 0.2s; margin: 0 4px; flex-shrink: 0; }
         .splitter:hover, .splitter.dragging { background: var(--splitter-hover); }
 
@@ -208,8 +234,7 @@
         </select>
 
         <select id="timeframeSelect" onchange="changeTimeframe()">
-            <option value="60" selected>1 Min</option>
-            <option value="180">3 Min</option>
+            <option value="180" selected>3 Min</option>
             <option value="300">5 Min</option>
             <option value="600">10 Min</option>
         </select>
@@ -284,6 +309,7 @@
 
     <script>
         const DEFAULT_SERIES_COLOR = '#f83838';
+        const MIN_SPINNER_DURATION_MS = 500;
 
         // Top-down filter pipeline state:
         // Stage 1: Kind -> Stage 2: Dimension -> Stage 3: Application -> Stage 4: Host
@@ -292,10 +318,13 @@
         let currentFilter = document.getElementById('applicationSearch').value.trim();
         let currentHostFilter = document.getElementById('hostSearch').value.trim();
         let updateFreqSec = 3;
-        let maxDataPoints = Math.floor(180 / updateFreqSec);
+        let maxDataPoints = Math.max(10, Math.floor(60 / updateFreqSec));
         const charts = {};
         let ws = null;
         let isPaused = false;
+        let isHistoryLoading = false;
+        let spinnerStartedAt = 0;
+        let spinnerHideTimer = null;
 
         const applicationCache = {};
         const hostCache = {};
@@ -316,10 +345,75 @@
         let historyRequestSeq = 0;
         let lastLoadedHistorySignature = '';
 
+        function getSelectedPeriodSec() {
+            const el = document.getElementById('timeframeSelect');
+            const parsed = el ? parseInt(el.value, 10) : 180;
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : 180;
+        }
+
+        function getSelectedPeriodMs() {
+            return getSelectedPeriodSec() * 1000;
+        }
+
+        function syncPeriodIntervalState() {
+            const periodSec = getSelectedPeriodSec();
+            maxDataPoints = Math.max(10, Math.floor(periodSec / updateFreqSec));
+            return periodSec;
+        }
+
+        function updateChartSpinners() {
+            document.querySelectorAll('.chart-spinner-overlay').forEach(el => {
+                if (isHistoryLoading) {
+                    el.classList.add('active');
+                } else {
+                    el.classList.remove('active');
+                }
+            });
+        }
+
+        function setChartsLoading(loading, immediate = false) {
+            if (spinnerHideTimer) {
+                clearTimeout(spinnerHideTimer);
+                spinnerHideTimer = null;
+            }
+
+            if (loading) {
+                if (!isHistoryLoading) {
+                    spinnerStartedAt = performance.now();
+                }
+                isHistoryLoading = true;
+                updateChartSpinners();
+                return;
+            }
+
+            if (immediate || !isHistoryLoading) {
+                isHistoryLoading = false;
+                spinnerStartedAt = 0;
+                updateChartSpinners();
+                return;
+            }
+
+            const elapsed = performance.now() - spinnerStartedAt;
+            const remaining = MIN_SPINNER_DURATION_MS - elapsed;
+            if (remaining > 0) {
+                spinnerHideTimer = setTimeout(() => {
+                    spinnerHideTimer = null;
+                    isHistoryLoading = false;
+                    spinnerStartedAt = 0;
+                    updateChartSpinners();
+                }, remaining);
+            } else {
+                isHistoryLoading = false;
+                spinnerStartedAt = 0;
+                updateChartSpinners();
+            }
+        }
+
         function resolveHistoryUrl(appFilter, periodSec) {
+            const effectivePeriod = periodSec || getSelectedPeriodSec();
             const params = new URLSearchParams({
                 application: appFilter,
-                period: String(periodSec)
+                period: String(effectivePeriod)
             });
             if (currentKindFilter && currentKindFilter !== 'all') {
                 params.set('kind', currentKindFilter);
@@ -354,6 +448,33 @@
             return new Date(ts).getTime();
         }
 
+        function getSeriesWithinPeriod(series, periodSec) {
+            if (!Array.isArray(series) || series.length === 0) return [];
+            const effectivePeriodSec = periodSec || getSelectedPeriodSec();
+            const windowMs = effectivePeriodSec * 1000;
+
+            let latestMs = -Infinity;
+            series.forEach(pt => {
+                const ms = normalizeTimestampMs(pt.fullTimestamp ?? pt.time);
+                if (!Number.isNaN(ms) && ms > latestMs) {
+                    latestMs = ms;
+                }
+            });
+
+            if (latestMs === -Infinity) {
+                return series.slice(-maxDataPoints);
+            }
+
+            const cutoffMs = latestMs - windowMs;
+            const filtered = series.filter(pt => {
+                const ms = normalizeTimestampMs(pt.fullTimestamp ?? pt.time);
+                if (Number.isNaN(ms)) return true;
+                return ms >= cutoffMs;
+            });
+
+            return filtered.slice(-maxDataPoints);
+        }
+
         function upsertSeriesPoint(series, pointData, incomingMs) {
             const existingIndex = series.findIndex(pt => {
                 if (pt.time !== pointData.time) return false;
@@ -377,7 +498,26 @@
                 return 0;
             });
 
-            while (series.length > 200) {
+            const windowMs = getSelectedPeriodMs();
+            let latestMs = -Infinity;
+            series.forEach(pt => {
+                const ms = normalizeTimestampMs(pt.fullTimestamp ?? pt.time);
+                if (!Number.isNaN(ms) && ms > latestMs) latestMs = ms;
+            });
+
+            if (latestMs !== -Infinity) {
+                const cutoffMs = latestMs - windowMs;
+                while (series.length > 0) {
+                    const firstMs = normalizeTimestampMs(series[0].fullTimestamp ?? series[0].time);
+                    if (!Number.isNaN(firstMs) && firstMs < cutoffMs) {
+                        series.shift();
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            while (series.length > Math.max(200, maxDataPoints * 2)) {
                 series.shift();
             }
         }
@@ -620,6 +760,7 @@
             lastAppliedAppFilter = '';
             lastLoadedHistorySignature = '';
             currentHostFilter = '';
+            setChartsLoading(false, true);
             const appInput = document.getElementById('applicationSearch');
             const hostInput = document.getElementById('hostSearch');
             if (appInput) appInput.value = '';
@@ -655,26 +796,26 @@
         function handleKindChange() {
             currentKindFilter = document.getElementById('kindSelect').value || 'all';
             lastLoadedHistorySignature = '';
+            syncPeriodIntervalState();
             updateKindAndDimensionComboboxes();
             pruneDownstreamAppAndHostFilters();
             syncHostInputWithAppFilter();
             applyFilterPipeline();
             if (isAppFilterProvided()) {
-                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+                loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
             }
         }
 
         function handleDimensionChange() {
             currentDimensionFilter = document.getElementById('dimensionSelect').value || 'all';
             lastLoadedHistorySignature = '';
+            syncPeriodIntervalState();
             updateKindAndDimensionComboboxes();
             pruneDownstreamAppAndHostFilters();
             syncHostInputWithAppFilter();
             applyFilterPipeline();
             if (isAppFilterProvided()) {
-                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+                loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
             }
         }
 
@@ -727,22 +868,28 @@
             lastAppliedAppFilter = nextFilter;
             currentFilter = nextFilter;
             lastLoadedHistorySignature = '';
+            syncPeriodIntervalState();
 
             syncHostInputWithAppFilter();
             applyFilterPipeline();
 
             if (isAppFilterProvided()) {
-                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+                loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
+            } else {
+                setChartsLoading(false, true);
             }
         }
 
         async function loadHistoryForSelectedPeriod(appFilter, periodSec) {
-            if (isPaused || !appFilter) return;
+            const effectivePeriodSec = periodSec || getSelectedPeriodSec();
+            if (isPaused || !appFilter) {
+                setChartsLoading(false, true);
+                return;
+            }
 
             const signature = [
                 appFilter,
-                periodSec,
+                effectivePeriodSec,
                 currentKindFilter,
                 currentDimensionFilter,
                 currentHostFilter
@@ -753,8 +900,9 @@
             }
 
             const reqId = ++historyRequestSeq;
+            setChartsLoading(true);
             try {
-                const url = resolveHistoryUrl(appFilter, periodSec);
+                const url = resolveHistoryUrl(appFilter, effectivePeriodSec);
                 const res = await fetch(url);
                 if (!res.ok || isPaused || reqId !== historyRequestSeq) return;
 
@@ -786,6 +934,10 @@
                 refreshAllViews();
             } catch (err) {
                 console.error('Failed to load historical data for period', err);
+            } finally {
+                if (reqId === historyRequestSeq) {
+                    setChartsLoading(false);
+                }
             }
         }
 
@@ -800,10 +952,10 @@
             clearTimeout(hostDebounceTimer);
             currentHostFilter = document.getElementById('hostSearch').value.trim();
             lastLoadedHistorySignature = '';
+            syncPeriodIntervalState();
             applyFilterPipeline();
             if (isAppFilterProvided()) {
-                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+                loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
             }
         }
 
@@ -933,6 +1085,7 @@
             updateConnectionStatusUI();
 
             if (isPaused) {
+                setChartsLoading(false, true);
                 if (ws) {
                     ws.close();
                     ws = null;
@@ -1015,8 +1168,8 @@
         }
 
         function getVerdictWindowCutoff(appList) {
-            const totalWindowSec = parseInt(document.getElementById('timeframeSelect').value) || 60;
-            const windowMs = totalWindowSec * 1000;
+            const periodSec = getSelectedPeriodSec();
+            const windowMs = periodSec * 1000;
             let latestTime = 0;
 
             appList.forEach(app => {
@@ -1024,15 +1177,15 @@
                 if (!appObj) return;
                 if (appObj.verdicts) {
                     appObj.verdicts.forEach(v => {
-                        const t = new Date(v.fullTimestamp || v.time).getTime();
-                        if (!isNaN(t) && t > latestTime) latestTime = t;
+                        const t = normalizeTimestampMs(v.fullTimestamp || v.time);
+                        if (!Number.isNaN(t) && t > latestTime) latestTime = t;
                     });
                 }
                 if (appObj.rawSeries) {
                     Object.values(appObj.rawSeries).forEach(series => {
                         series.forEach(pt => {
-                            const t = new Date(pt.fullTimestamp || pt.time).getTime();
-                            if (!isNaN(t) && t > latestTime) latestTime = t;
+                            const t = normalizeTimestampMs(pt.fullTimestamp || pt.time);
+                            if (!Number.isNaN(t) && t > latestTime) latestTime = t;
                         });
                     });
                 }
@@ -1114,8 +1267,8 @@
             }
 
             return appObj.verdicts.some(v => {
-                const verdictTime = new Date(v.fullTimestamp || v.time).getTime();
-                if (!isNaN(verdictTime) && verdictTime < cutoffTime) return false;
+                const verdictTime = normalizeTimestampMs(v.fullTimestamp || v.time);
+                if (!Number.isNaN(verdictTime) && verdictTime < cutoffTime) return false;
                 if (!verdictMatchesCategoryAndImpact(v, category, impact)) return false;
                 return verdictMatchesHostAndKindDimension(v, app);
             });
@@ -1229,8 +1382,10 @@
             if (entityList.length <= effectiveLimit) return [...entityList];
 
             return [...entityList].sort((a, b) => {
-                const seriesA = cacheObj[a] && cacheObj[a].rawSeries[metricKey] ? cacheObj[a].rawSeries[metricKey] : [];
-                const seriesB = cacheObj[b] && cacheObj[b].rawSeries[metricKey] ? cacheObj[b].rawSeries[metricKey] : [];
+                const rawA = cacheObj[a] && cacheObj[a].rawSeries[metricKey] ? cacheObj[a].rawSeries[metricKey] : [];
+                const rawB = cacheObj[b] && cacheObj[b].rawSeries[metricKey] ? cacheObj[b].rawSeries[metricKey] : [];
+                const seriesA = getSeriesWithinPeriod(rawA);
+                const seriesB = getSeriesWithinPeriod(rawB);
 
                 const latestA = seriesA.length > 0 ? (seriesA[seriesA.length - 1].val || 0) : 0;
                 const latestB = seriesB.length > 0 ? (seriesB[seriesB.length - 1].val || 0) : 0;
@@ -1286,7 +1441,7 @@
             return matchingHosts.some(h => {
                 const hc = hostCache[h];
                 if (!hc || !hc.rawSeries) return false;
-                return Object.keys(hc.rawSeries).some(m => hc.rawSeries[m] && hc.rawSeries[m].length > 0);
+                return Object.keys(hc.rawSeries).some(m => getSeriesWithinPeriod(hc.rawSeries[m]).length > 0);
             });
         }
 
@@ -1361,8 +1516,7 @@
                             currentFilter = activeData.application;
                             lastAppliedAppFilter = currentFilter;
                             document.getElementById('applicationSearch').value = currentFilter;
-                            const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                            loadHistoryForSelectedPeriod(currentFilter, periodSec);
+                            loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
                         }
                         if (activeData.host && !currentHostFilter) {
                             currentHostFilter = activeData.host;
@@ -1387,6 +1541,8 @@
         }
 
         window.addEventListener('DOMContentLoaded', async () => {
+            syncPeriodIntervalState();
+
             const savedTheme = localStorage.getItem('selectedTheme') || 'solar';
             document.getElementById('themeSelect').value = savedTheme;
             changeTheme();
@@ -1423,11 +1579,10 @@
 
             setInterval(fetchApplications, 5000);
             await fetchApplications();
-            if (isAppFilterProvided()) {
-                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                await loadHistoryForSelectedPeriod(currentFilter, periodSec);
-            }
             refreshAllViews();
+            if (isAppFilterProvided()) {
+                loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
+            }
             connectWS();
         });
 
@@ -1771,6 +1926,8 @@
                         '</label>' +
                     '</div>';
 
+                const spinnerActiveClass = isHistoryLoading ? ' active' : '';
+
                 card.innerHTML = '<div class="card-header" draggable="true" data-metric="' + key + '">' +
                     '<h4>☰ ' + cfg.label + '</h4>' +
                     '<div class="header-actions">' +
@@ -1778,7 +1935,10 @@
                         '<button class="maximize-btn" onclick="toggleMaximize(\'' + key + '\')">' + maxBtnText + '</button>' +
                     '</div>' +
                 '</div>' +
-                '<div class="chart-container"><canvas id="chart_' + key + '"></canvas></div>';
+                '<div class="chart-container">' +
+                    '<canvas id="chart_' + key + '"></canvas>' +
+                    '<div class="chart-spinner-overlay' + spinnerActiveClass + '" id="spinner_' + key + '"><div class="chart-spinner"></div></div>' +
+                '</div>';
 
                 const header = card.querySelector('.card-header');
                 header.addEventListener('dragstart', handleDragStart);
@@ -1892,6 +2052,7 @@
                 });
                 redrawChart(key);
             });
+            updateChartSpinners();
         }
 
         function resetZoomAll() {
@@ -1928,6 +2089,7 @@
             currentKindFilter = 'all';
             currentDimensionFilter = 'all';
             clearAppAndHostFilters();
+            syncPeriodIntervalState();
             const top5Toggle = document.getElementById('top5FilterToggle');
             if (top5Toggle) top5Toggle.checked = true;
             chartHighlightStates = {};
@@ -1977,13 +2139,15 @@
             lastAppliedAppFilter = currentFilter;
             currentHostFilter = document.getElementById('hostSearch').value.trim();
             lastLoadedHistorySignature = '';
+            syncPeriodIntervalState();
             const top5Enabled = document.getElementById('top5FilterToggle') ? document.getElementById('top5FilterToggle').checked : true;
             localStorage.setItem('top5FilterEnabled', top5Enabled);
             syncHostInputWithAppFilter();
             applyFilterPipeline();
             if (isAppFilterProvided()) {
-                const periodSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-                loadHistoryForSelectedPeriod(currentFilter, periodSec);
+                loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
+            } else {
+                setChartsLoading(false, true);
             }
         }
 
@@ -2068,8 +2232,8 @@
             matchedApps.forEach(app => {
                 if (applicationCache[app] && applicationCache[app].verdicts) {
                     applicationCache[app].verdicts.forEach(v => {
-                        const verdictTime = new Date(v.fullTimestamp || v.time).getTime();
-                        if (!isNaN(verdictTime) && verdictTime < cutoffTime) return;
+                        const verdictTime = normalizeTimestampMs(v.fullTimestamp || v.time);
+                        if (!Number.isNaN(verdictTime) && verdictTime < cutoffTime) return;
                         if (!verdictMatchesCategoryAndImpact(v, categoryFilterVal, impactFilterVal)) return;
                         if (!verdictMatchesHostAndKindDimension(v, app)) return;
                         allVerdicts.push({ app, ...v });
@@ -2077,7 +2241,7 @@
                 }
             });
 
-            allVerdicts.sort((a, b) => new Date(b.fullTimestamp || b.time) - new Date(a.fullTimestamp || a.time));
+            allVerdicts.sort((a, b) => normalizeTimestampMs(b.fullTimestamp || b.time) - normalizeTimestampMs(a.fullTimestamp || a.time));
 
             const selectedKey = selectedVerdictRecord ? getVerdictRecordKey(selectedVerdictRecord) : '';
             let matchedSelectedEntry = null;
@@ -2134,8 +2298,7 @@
         }
 
         function changeTimeframe() {
-            const totalWindowSec = parseInt(document.getElementById('timeframeSelect').value, 10) || 60;
-            maxDataPoints = Math.max(10, Math.floor(totalWindowSec / updateFreqSec));
+            const totalWindowSec = syncPeriodIntervalState();
             lastLoadedHistorySignature = '';
             updateFilterLists();
 
@@ -2174,6 +2337,7 @@
             const c = charts[key];
             if (!c) return;
 
+            const periodSec = syncPeriodIntervalState();
             const { entities, cache } = getEntitiesForChart(key);
             if (!isAppFilterProvided() || entities.length === 0) {
                 c.data.labels = [];
@@ -2190,12 +2354,16 @@
             }
 
             if (multiMode) {
+                const entitySeriesMap = {};
                 const timeSet = new Set();
+
                 entities.forEach(entity => {
-                    if (cache[entity] && cache[entity].rawSeries[key]) {
-                        cache[entity].rawSeries[key].forEach(pt => timeSet.add(pt.time));
-                    }
+                    const raw = (cache[entity] && cache[entity].rawSeries[key]) ? cache[entity].rawSeries[key] : [];
+                    const scoped = getSeriesWithinPeriod(raw, periodSec);
+                    entitySeriesMap[entity] = scoped;
+                    scoped.forEach(pt => timeSet.add(pt.time));
                 });
+
                 const labels = Array.from(timeSet);
                 c.data.labels = labels.slice(-maxDataPoints);
 
@@ -2207,7 +2375,7 @@
                     dataset.label = entityName;
                     dataset.borderColor = getRandomColor(entityName);
 
-                    const series = (cache[entityName] && cache[entityName].rawSeries[key]) ? cache[entityName].rawSeries[key] : [];
+                    const series = entitySeriesMap[entityName] || [];
                     const trimmedLabels = c.data.labels;
                     dataset.data = trimmedLabels.map(tLabel => {
                         const pt = series.find(p => p.time === tLabel);
@@ -2227,7 +2395,7 @@
                 trimmedLabels.forEach(tLabel => {
                     let mUp = -Infinity, mLo = Infinity, meSum = 0, count = 0, hasUp = false, hasLo = false;
                     entities.forEach(entityName => {
-                        const series = (cache[entityName] && cache[entityName].rawSeries[key]) ? cache[entityName].rawSeries[key] : [];
+                        const series = entitySeriesMap[entityName] || [];
                         const pt = series.find(p => p.time === tLabel);
                         if (pt) {
                             if (pt.up !== undefined && pt.up !== null && Number.isFinite(Number(pt.up))) {
@@ -2261,7 +2429,7 @@
                     cache[entityKey].rawSeries[key] = [];
                 }
                 const series = cache[entityKey].rawSeries[key];
-                const trimmed = series.slice(-maxDataPoints);
+                const trimmed = getSeriesWithinPeriod(series, periodSec);
 
                 c.data.labels = trimmed.map(pt => pt.time);
                 c.data.datasets[0].label = entityKey;
@@ -2407,7 +2575,7 @@
                 verdicts[existingIdx] = verdictObj;
             } else {
                 verdicts.unshift(verdictObj);
-                if (verdicts.length > 50) {
+                if (verdicts.length > 100) {
                     verdicts.pop();
                 }
             }
@@ -2418,6 +2586,7 @@
             if (!isPaused && targetSocket && targetSocket.readyState === WebSocket.OPEN) {
                 targetSocket.send(JSON.stringify({
                     type: 'filter',
+                    period: getSelectedPeriodSec(),
                     kind: currentKindFilter === 'all' ? '' : currentKindFilter,
                     dimension: currentDimensionFilter === 'all' ? '' : currentDimensionFilter,
                     application: currentFilter,
