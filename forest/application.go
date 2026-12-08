@@ -166,8 +166,8 @@ type ApplicationEngineFileSaturation struct {
 
 type ApplicationEngineFileV001 struct {
 	Ident      string
-	Hash       common.Hash
 	Stamps     []common.Stamp
+	Hosts      []string
 	Minutes    []int
 	Incoming   ApplicationEngineFileIncoming
 	Saturation ApplicationEngineFileSaturation
@@ -177,6 +177,7 @@ type ApplicationEngineFileV001 struct {
 type ApplicationEngine struct {
 	ident   string
 	hash    common.Hash
+	hosts   []common.Hash
 	options *ApplicationEngineOptions
 
 	inReqSlots  *ApplicationTrafficSlots
@@ -1402,6 +1403,14 @@ func (ae *ApplicationEngine) Name() string {
 	return "ForestApplicationEngine"
 }
 
+func (ae *ApplicationEngine) Ident() string {
+	return ae.ident
+}
+
+func (ae *ApplicationEngine) Hosts() []common.Hash {
+	return ae.hosts
+}
+
 func (ae *ApplicationEngine) getMedians(profiler *ApplicationProfiler, t time.Time, startIdx, count int) []float64 {
 
 	meds := make([]float64, count)
@@ -1696,6 +1705,7 @@ func (ae *ApplicationEngine) Train(frames []*ApplicationFrame, limits common.Dat
 	inData := [][]float64{}
 	satData := [][]float64{}
 	outData := [][]float64{}
+	hosts := []common.Hash{}
 
 	for _, f := range newFrames {
 
@@ -1711,7 +1721,9 @@ func (ae *ApplicationEngine) Train(frames []*ApplicationFrame, limits common.Dat
 		if !slices.Contains(ae.minutes, key) {
 			ae.minutes = append(ae.minutes, key)
 		}
+		hosts = append(hosts, f.hosts...)
 	}
+	ae.hosts = common.Unique(hosts)
 
 	// assign old-splitted and new data
 	ae.stamps = append(tL, stamps...)
@@ -1764,7 +1776,7 @@ const (
 
 var AllApplicationEngineFileLoadKinds = []ApplicationEngineFileLoadKind{ApplicationEngineFileLoadKindData, ApplicationEngineFileLoadKindForest}
 
-func (ae *ApplicationEngine) decodeV001(decoder *gob.Decoder, kinds []ApplicationEngineFileLoadKind) error {
+func (ae *ApplicationEngine) decodeV001(names *common.Names, decoder *gob.Decoder, kinds []ApplicationEngineFileLoadKind) error {
 
 	engineFile := ApplicationEngineFileV001{}
 	err := decoder.Decode(&engineFile)
@@ -1773,7 +1785,7 @@ func (ae *ApplicationEngine) decodeV001(decoder *gob.Decoder, kinds []Applicatio
 	}
 
 	ae.ident = engineFile.Ident
-	ae.hash = engineFile.Hash
+	ae.hosts = names.FindByNames(engineFile.Hosts)
 	ae.stamps = engineFile.Stamps
 	ae.minutes = engineFile.Minutes
 
@@ -1809,7 +1821,7 @@ func (ae *ApplicationEngine) decodeV001(decoder *gob.Decoder, kinds []Applicatio
 	return nil
 }
 
-func (ae *ApplicationEngine) load(kinds []ApplicationEngineFileLoadKind) error {
+func (ae *ApplicationEngine) load(names *common.Names, kinds []ApplicationEngineFileLoadKind) error {
 
 	fpath := filepath.Join(ae.options.Path, fmt.Sprintf("%s.data", ae.ident))
 	if !utils.FileExists(fpath) {
@@ -1833,20 +1845,20 @@ func (ae *ApplicationEngine) load(kinds []ApplicationEngineFileLoadKind) error {
 
 	switch version {
 	case ApplicationEngineV001:
-		err = ae.decodeV001(decoder, kinds)
+		err = ae.decodeV001(names, decoder, kinds)
 	}
 	return err
 }
 
-func (ae *ApplicationEngine) LoadData() error {
-	return ae.load([]ApplicationEngineFileLoadKind{ApplicationEngineFileLoadKindData})
+func (ae *ApplicationEngine) LoadData(names *common.Names) error {
+	return ae.load(names, []ApplicationEngineFileLoadKind{ApplicationEngineFileLoadKindData})
 }
 
-func (ae *ApplicationEngine) LoadForest() error {
-	return ae.load([]ApplicationEngineFileLoadKind{ApplicationEngineFileLoadKindForest})
+func (ae *ApplicationEngine) LoadForest(names *common.Names) error {
+	return ae.load(names, []ApplicationEngineFileLoadKind{ApplicationEngineFileLoadKindForest})
 }
 
-func (ae *ApplicationEngine) Save() error {
+func (ae *ApplicationEngine) Save(names *common.Names) error {
 
 	fpath := filepath.Join(ae.options.Path, fmt.Sprintf("%s.data", ae.ident))
 
@@ -1872,7 +1884,7 @@ func (ae *ApplicationEngine) Save() error {
 
 	engineFile := ApplicationEngineFileV001{
 		Ident:   ae.ident,
-		Hash:    ae.hash,
+		Hosts:   names.FindByHashes(ae.hosts),
 		Stamps:  ae.stamps,
 		Minutes: ae.minutes,
 		Incoming: ApplicationEngineFileIncoming{

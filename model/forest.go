@@ -656,23 +656,24 @@ func (fm *ForestModel) prepare(data common.DataSourceData, filter []common.Hash,
 	}
 }
 
-func (fm *ForestModel) appTrain(data common.DataSourceData, ident string, hash common.Hash, frames []*forest.ApplicationFrame) error {
+func (fm *ForestModel) appTrain(data common.DataSourceData, ident string, hash common.Hash, frames []*forest.ApplicationFrame) (*forest.ApplicationEngine, error) {
 
+	names := data.Names()
 	engine := forest.NewApplicationEngine(ident, hash, &fm.options.ApplicationOptions, fm.observability)
-	err := engine.LoadData()
+	err := engine.LoadData(names)
 	if err != nil {
 		fm.logger.Error("%s: App load data %s (%d) error: %s", fm.Name(), ident, hash, err)
-		return err
+		return engine, err
 	}
 	err = engine.Train(frames, data.Limits())
 	if err != nil {
 		fm.logger.Error("%s: App train %s (%d) error: %s", fm.Name(), ident, hash, err)
-		return err
+		return engine, err
 	}
-	err = engine.Save()
+	err = engine.Save(names)
 	if err != nil {
 		fm.logger.Error("%s: App save %s (%d) error: %s", fm.Name(), ident, hash, err)
-		return err
+		return engine, err
 	}
 	fm.trains.Delete(hash)
 	if engine.Ready() {
@@ -680,7 +681,7 @@ func (fm *ForestModel) appTrain(data common.DataSourceData, ident string, hash c
 	} else {
 		fm.logger.Debug("%s: App not ready %s (%d)", fm.Name(), ident, hash)
 	}
-	return nil
+	return engine, nil
 }
 
 func (fm *ForestModel) hostTrain(data common.DataSourceData, ident string, hash common.Hash, frames forest.HostFrames) error {
@@ -773,11 +774,19 @@ func (fm *ForestModel) train(data common.DataSourceData) ([]common.Hash, error) 
 
 					when := time.Now()
 
-					err := fm.appTrain(data, ident, hash, frames)
+					engine, err := fm.appTrain(data, ident, hash, frames)
 					if err != nil {
 						errs <- err
 					}
-					fm.logger.Debug("%s: App training %s (%d) spent %s", fm.Name(), ident, hash, time.Since(when))
+					hnames := " "
+					if engine != nil {
+						hosts := engine.Hosts()
+						if len(hosts) > 0 {
+							hostNames := names.FindByHashes(hosts)
+							hnames = fmt.Sprintf(" hosts %s ", hostNames)
+						}
+					}
+					fm.logger.Debug("%s: App training %s (%d)%sspent %s", fm.Name(), ident, hash, hnames, time.Since(when))
 					return nil
 				})
 			}
@@ -1097,7 +1106,7 @@ func (fm *ForestModel) hostDetect(ident string, hash common.Hash, frames forest.
 	return verdictFrame, nil
 }
 
-func (fm *ForestModel) appDetect(ident string, hash common.Hash, appFrames []*forest.ApplicationFrame, verdictFrames *sync.Map) (*ForestModelApplicationFrame, error) {
+func (fm *ForestModel) appDetect(names *common.Names, ident string, hash common.Hash, appFrames []*forest.ApplicationFrame, verdictFrames *sync.Map) (*forest.ApplicationEngine, *ForestModelApplicationFrame, error) {
 
 	var engine *forest.ApplicationEngine
 
@@ -1107,7 +1116,7 @@ func (fm *ForestModel) appDetect(ident string, hash common.Hash, appFrames []*fo
 		if !utils.IsEmpty(val) {
 			e, ok := val.(*forest.ApplicationEngine)
 			if !ok {
-				return nil, nil
+				return nil, nil, nil
 			}
 			engine = e
 		}
@@ -1116,9 +1125,9 @@ func (fm *ForestModel) appDetect(ident string, hash common.Hash, appFrames []*fo
 	if engine == nil {
 		fm.logger.Debug("%s: App engine not found %s (%d). Initializing...", fm.Name(), ident, hash)
 		engine = forest.NewApplicationEngine(ident, hash, &fm.options.ApplicationOptions, fm.observability)
-		err := engine.LoadForest()
+		err := engine.LoadForest(names)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if engine.Ready() {
 			fm.engines.Set(hash, engine, ttlcache.DefaultTTL)
@@ -1127,23 +1136,23 @@ func (fm *ForestModel) appDetect(ident string, hash common.Hash, appFrames []*fo
 
 	appFrame := engine.Consolidate(appFrames)
 	if appFrame == nil {
-		return nil, nil
+		return engine, nil, nil
 	}
 
 	if !engine.Ready() {
 		fm.logger.Debug("%s: App not ready %s (%d)", fm.Name(), ident, hash)
-		return nil, nil
+		return engine, nil, nil
 	}
 
 	stamp := appFrame.Stamp()
 	if !engine.Exists(stamp) {
 		fm.logger.Debug("%s: App doesn't exist %s (%d) on %v", fm.Name(), ident, hash, common.StampToTime(stamp))
-		return nil, nil
+		return engine, nil, nil
 	}
 
 	appPoints, appVerdict := engine.Diagnose(appFrame, fm.appCases)
 	if appPoints == nil {
-		return nil, nil
+		return engine, nil, nil
 	}
 
 	verdictFrame := &ForestModelApplicationFrame{
@@ -1165,7 +1174,7 @@ func (fm *ForestModel) appDetect(ident string, hash common.Hash, appFrames []*fo
 			return true
 		})
 	}
-	return verdictFrame, nil
+	return engine, verdictFrame, nil
 }
 
 // 1. get applications which are out of normality
@@ -1248,7 +1257,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 
 					when := time.Now()
 
-					verdictFrame, err := fm.appDetect(ident, hash, frames, verdictFrames)
+					engine, verdictFrame, err := fm.appDetect(names, ident, hash, frames, verdictFrames)
 					if err != nil {
 						errs <- err
 						return nil
@@ -1260,7 +1269,15 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 							go onFrame(verdictFrame)
 						}
 					}
-					fm.logger.Debug("%s: App detecting %s (%d) spent %s", fm.Name(), ident, hash, time.Since(when))
+					hnames := " "
+					if engine != nil {
+						hosts := engine.Hosts()
+						if len(hosts) > 0 {
+							hostNames := names.FindByHashes(hosts)
+							hnames = fmt.Sprintf(" hosts %s ", hostNames)
+						}
+					}
+					fm.logger.Debug("%s: App detecting %s (%d)%sspent %s", fm.Name(), ident, hash, hnames, time.Since(when))
 					return nil
 				})
 			}

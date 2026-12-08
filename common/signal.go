@@ -484,6 +484,17 @@ func (ns *Names) FindByName(name string) Hash {
 	return hash
 }
 
+func (ns *Names) FindByNames(names []string) []Hash {
+
+	r := []Hash{}
+
+	for _, n := range names {
+		h := ns.FindByName(n)
+		r = append(r, h)
+	}
+	return r
+}
+
 func (ns *Names) FindByRegex(regex string) []Hash {
 
 	r := []Hash{}

@@ -119,7 +119,6 @@ type HostEngineFileSaturation struct {
 
 type HostEngineFileV001 struct {
 	Ident      string
-	Hash       common.Hash
 	Stamps     []common.Stamp
 	Minutes    []int
 	Saturation HostEngineFileSaturation
@@ -840,7 +839,6 @@ func (ae *HostEngine) decodeV001(decoder *gob.Decoder, kinds []HostEngineFileLoa
 	}
 
 	ae.ident = engineFile.Ident
-	ae.hash = engineFile.Hash
 	ae.stamps = engineFile.Stamps
 	ae.minutes = engineFile.Minutes
 
@@ -924,7 +922,6 @@ func (ae *HostEngine) Save() error {
 
 	engineFile := HostEngineFileV001{
 		Ident:   ae.ident,
-		Hash:    ae.hash,
 		Stamps:  ae.stamps,
 		Minutes: ae.minutes,
 		Saturation: HostEngineFileSaturation{

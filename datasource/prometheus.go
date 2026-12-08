@@ -674,27 +674,17 @@ func (p *Prometheus) loadHosts(data *PrometheusData, q string, from, to time.Tim
 				continue
 			}
 
-			hostLbs := maps.Clone(dr.Labels)
-
 			var on *common.Host
 			if findOn {
 				nameHash := data.names.AddOrUpdate(nameOn)
 				on = hosts.Find(stamp, nameHash)
 				if on == nil {
 
-					lbs := maps.Clone(hostLbs)
+					lbs := maps.Clone(dr.Labels)
 					lbs[common.HostName] = nameOn
 					delete(lbs, common.HostServer)
 
-					// delete all key apart from name
-					for k := range maps.Keys(hostLbs) {
-						if k == common.HostName {
-							continue
-						}
-						delete(hostLbs, k)
-					}
 					labelsHash := data.attributes.AddOrUpdate(lbs)
-
 					on = common.NewHost(nameHash, labelsHash, nil)
 					hosts.AddOrUpdate(stamp, on)
 				}
@@ -703,7 +693,7 @@ func (p *Prometheus) loadHosts(data *PrometheusData, q string, from, to time.Tim
 			namehash := data.names.AddOrUpdate(name)
 			host := hosts.Find(stamp, namehash)
 			if host == nil {
-				labelsHash := data.attributes.AddOrUpdate(hostLbs)
+				labelsHash := data.attributes.AddOrUpdate(dr.Labels)
 				host = common.NewHost(namehash, labelsHash, on)
 			}
 			hosts.AddOrUpdate(stamp, host)
