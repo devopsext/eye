@@ -170,7 +170,7 @@ var forestModelOptions = model.ForestModelOptions{
 		OutRequestsMaxSlots:   envGet("FOREST_MODEL_APP_OUT_REQUESTS_MAX_SLOTS", 2).(int),
 		OutThroughputMaxSlots: envGet("FOREST_MODEL_APP_OUT_THROUGHPUT_MAX_SLOTS", 1).(int),
 		RangeMultiplier:       envGet("FOREST_MODEL_APP_RANGE_MULTIPLIER", 1.5).(float64),
-		ProfileKind:           envGet("FOREST_MODEL_APP_PROFILE_KIND", "hour").(string),
+		ProfileKind:           envGet("FOREST_MODEL_APP_PROFILE_KIND", "5mins").(string),
 		ShiftWeights:          envGet("FOREST_MODEL_APP_SHIFT_WEIGHTS", "").(string),
 	},
 	HostOptions: forest.HostEngineOptions{
@@ -179,7 +179,7 @@ var forestModelOptions = model.ForestModelOptions{
 		SubsampleSize:   envGet("FOREST_MODEL_HOST_SUBSAMPLE_SIZE", model.ForestModelSubsampleSize).(int),
 		OutlierRatio:    envGet("FOREST_MODEL_HOST_OUTLIER_RATIO", model.ForestModelOutlierRatio).(float64),
 		RangeMultiplier: envGet("FOREST_MODEL_HOST_RANGE_MULTIPLIER", 1.5).(float64),
-		ProfileKind:     envGet("FOREST_MODEL_HOST_PROFILE_KIND", "hour").(string),
+		ProfileKind:     envGet("FOREST_MODEL_HOST_PROFILE_KIND", "5mins").(string),
 		ShiftWeights:    envGet("FOREST_MODEL_HOST_SHIFT_WEIGHTS", "").(string),
 	},
 }

@@ -3,9 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,10 +82,6 @@ type HttpApplicationHandler struct {
 	wsUpgrader  websocket.Upgrader
 	datachannel chan HttpApplicationHandlerData
 	//
-	listMutex sync.Mutex
-	listMap   map[string]*HttpApplicationInfo
-	//
-	//
 	historyMutex    sync.Mutex
 	historyMap      map[string]map[common.Stamp]*HttpApplicationHandlerData
 	historyDuration time.Duration
@@ -93,7 +91,6 @@ type HttpApplicationHandler struct {
 
 const (
 	HttpApplicationHandlerWebsocketPath = "/ws"
-	HttpApplicationHandlerActivePath    = "/active"
 	HttpApplicationHandlerListPath      = "/list"
 	HttpApplicationHandlerHistoryPath   = "/history"
 )
@@ -202,20 +199,6 @@ func (h *HttpApplicationHandler) Frame(frame common.ModelFrame) {
 		h.logger.Debug("%s: Frame %s is not supported. Skipped", h.Name(), ident)
 		return
 	}
-
-	// fulfill applications
-
-	h.listMutex.Lock()
-	defer h.listMutex.Unlock()
-
-	info := h.listMap[ident]
-	if info == nil {
-		info = &HttpApplicationInfo{}
-	}
-	info.Name = af.Name()
-	info.Kind = af.Kind()
-	info.Dimension = af.Dimension()
-	h.listMap[ident] = info
 
 	if h.reIdents != nil && !h.reIdents.MatchString(ident) {
 		return
@@ -376,19 +359,16 @@ func (h *HttpApplicationHandler) handlePage(path string, w http.ResponseWriter) 
 
 	type tpl struct {
 		WebsocketPath string
-		ActivePath    string
 		ListPath      string
 		HistoryPath   string
 	}
 
 	websocketPath, _ := url.JoinPath(path, HttpApplicationHandlerWebsocketPath)
-	activePath, _ := url.JoinPath(path, HttpApplicationHandlerActivePath)
 	listPath, _ := url.JoinPath(path, HttpApplicationHandlerListPath)
 	historyPath, _ := url.JoinPath(path, HttpApplicationHandlerHistoryPath)
 
 	return pageTemplate.Execute(w, &tpl{
 		WebsocketPath: websocketPath,
-		ActivePath:    activePath,
 		ListPath:      listPath,
 		HistoryPath:   historyPath,
 	})
@@ -446,41 +426,22 @@ func (h *HttpApplicationHandler) handleWebsocket(w http.ResponseWriter, r *http.
 	return nil
 }
 
-func (h *HttpApplicationHandler) handleActive(w http.ResponseWriter) error {
-
-	h.listMutex.Lock()
-	defer h.listMutex.Unlock()
-
-	w.Header().Set("Content-Type", "application/json")
-
-	type response struct {
-		Active string `json:"active"`
-	}
-
-	data, err := json.Marshal(&response{
-		Active: "",
-	})
-	if err != nil {
-		return err
-	}
-	_, err = w.Write(data)
-	return err
-}
-
 func (h *HttpApplicationHandler) handleList(w http.ResponseWriter) error {
 
-	h.listMutex.Lock()
-	defer h.listMutex.Unlock()
+	h.historyMutex.Lock()
+	defer h.historyMutex.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
 
-	type response struct {
-		Applications map[string]*HttpApplicationInfo `json:"applications"`
+	response := []*HttpApplicationHandlerData{}
+
+	// get latest apps from history
+	for _, mm := range h.historyMap {
+		stamp := slices.Max(slices.Collect(maps.Keys(mm)))
+		response = append(response, mm[stamp])
 	}
 
-	data, err := json.Marshal(&response{
-		Applications: h.listMap,
-	})
+	data, err := json.Marshal(response)
 	if err != nil {
 		return err
 	}
@@ -571,8 +532,6 @@ func (h *HttpApplicationHandler) HandleHttpRequest(path string, w http.ResponseW
 	switch rest {
 	case HttpApplicationHandlerWebsocketPath:
 		return h.handleWebsocket(w, r)
-	case HttpApplicationHandlerActivePath:
-		return h.handleActive(w)
 	case HttpApplicationHandlerListPath:
 		return h.handleList(w)
 	case HttpApplicationHandlerHistoryPath:
@@ -629,7 +588,6 @@ func NewHttpApplicationHandler(options HttpApplicationHandlerOptions, observabil
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 		//
-		listMap:         make(map[string]*HttpApplicationInfo),
 		historyMap:      make(map[string]map[common.Stamp]*HttpApplicationHandlerData),
 		historyDuration: historyDuration,
 		datachannel:     make(chan HttpApplicationHandlerData),

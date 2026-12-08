@@ -79,6 +79,131 @@
         input:focus { border-color: #0284c7; }
         button.paused-active { background: #f59e0b !important; color: #0f172a !important; border-color: #d97706 !important; font-weight: 600; }
 
+        /* Page Loading Overlay */
+        .page-loader-overlay {
+            position: fixed;
+            inset: 0;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            background: rgba(15, 23, 42, 0.65);
+            backdrop-filter: blur(2px);
+            z-index: 2000;
+        }
+        .page-loader-overlay.active {
+            display: flex;
+        }
+        .page-loader-spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid rgba(148, 163, 184, 0.35);
+            border-top-color: #38bdf8;
+            border-radius: 50%;
+            animation: chartSpin 0.8s linear infinite;
+        }
+        .page-loader-text {
+            font-size: 13px;
+            font-weight: 600;
+            color: #f8fafc;
+            letter-spacing: 0.2px;
+        }
+
+        /* Application TreeView Dropdown */
+        .app-filter-wrapper {
+            position: relative;
+            display: inline-block;
+        }
+        .app-treeview-dropdown {
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0;
+            width: 380px;
+            max-height: 400px;
+            overflow-y: auto;
+            background: var(--panel-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+            z-index: 1000;
+            display: none;
+            padding: 6px;
+            font-size: 12px;
+        }
+        .app-treeview-dropdown.open {
+            display: block;
+        }
+        .tree-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 4px 6px 6px;
+            margin-bottom: 4px;
+            border-bottom: 1px solid var(--border-color);
+            font-size: 11px;
+            opacity: 0.85;
+        }
+        .tree-clear-btn {
+            padding: 2px 6px;
+            font-size: 11px;
+            border-radius: 4px;
+        }
+        .tree-node {
+            user-select: none;
+        }
+        .tree-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 6px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .tree-row:hover {
+            background: var(--table-hover);
+        }
+        .tree-row.selected-app {
+            background: #0284c7;
+            color: #ffffff;
+        }
+        .tree-toggle {
+            display: inline-block;
+            width: 12px;
+            text-align: center;
+            font-size: 10px;
+            opacity: 0.8;
+        }
+        .tree-kind-label {
+            font-weight: 600;
+            color: #38bdf8;
+        }
+        .tree-dim-label {
+            font-weight: 500;
+            opacity: 0.95;
+        }
+        .tree-children {
+            padding-left: 16px;
+            border-left: 1px dashed var(--border-color);
+            margin-left: 11px;
+        }
+        .tree-children.collapsed {
+            display: none;
+        }
+        .tree-count {
+            margin-left: auto;
+            font-size: 10px;
+            opacity: 0.75;
+            background: var(--control-bg);
+            padding: 1px 6px;
+            border-radius: 10px;
+        }
+        .tree-empty {
+            padding: 10px;
+            text-align: center;
+            opacity: 0.7;
+        }
+
         .grid { display: grid; grid-template-columns: minmax(0, 1fr) 8px 540px; gap: 0; align-items: stretch; flex: 1; min-height: 0; transition: grid-template-columns 0.2s ease; }
         .grid.panel-collapsed { grid-template-columns: minmax(0, 1fr) 0px 0px !important; }
         .grid.panel-collapsed .splitter, .grid.panel-collapsed .verdict-card { display: none !important; }
@@ -215,29 +340,39 @@
         .badge-red { background: #ef4444; color: #fff; }
         .badge-yellow { background: #f59e0b; color: #fff; }
         .badge-green { background: #10b981; color: #fff; }
+        .badge-silver { background: #5d5d5d; color: #fff; }
         .text-red { color: #ef4444; }
         .text-yellow { color:  #f59e0b; }
         .text-green { color:  #10b981; }
+        .text-silver { color:  #5d5d5d; }
         .score-num { font-family: monospace; font-size: 11px; opacity: 0.85; margin-left: 4px; }
     </style>
 </head>
 <body>
+    <div id="pageLoaderOverlay" class="page-loader-overlay active" aria-live="polite" aria-busy="true">
+        <div class="page-loader-spinner"></div>
+        <div class="page-loader-text">Loading applications...</div>
+    </div>
+
     <div class="controls">
-        <button onclick="resetLayoutPositions();resetZoomAll();">R</button>
+        <button onclick="resetZoomAll();changeTimeframe();">🔄</button>
 
         <select id="themeSelect" onchange="changeTheme()">
             <option value="midnight">Midnight</option>
-            <option value="nordic">Nordic</option>
+            <option value="nordic" selected>Nordic</option>
             <option value="monokai">Monokai</option>
             <option value="obsidian">Obsidian</option>
-            <option value="solar" selected>Solar</option>
+            <option value="solar">Solar</option>
         </select>
 
         <select id="timeframeSelect" onchange="changeTimeframe()">
-            <option value="180" selected>3 Min</option>
+            <option value="180">3 Min</option>
             <option value="300">5 Min</option>
-            <option value="600">10 Min</option>
+            <option value="600" selected>10 Min</option>
+            <option value="1800">30 Min</option>
         </select>
+
+        <button id="pauseToggleBtn" onclick="togglePause()">⏸</button>
 
         <select id="kindSelect" onchange="handleKindChange()" style="width:100px;">
             <option value="all" selected>All Kinds</option>
@@ -247,8 +382,17 @@
             <option value="all" selected>All Dimensions</option>
         </select>
 
-        <input type="text" id="applicationSearch" list="applicationList" placeholder="Search application or regex (e.g. app.*)..." oninput="handleApplicationSearchInput()" onchange="handleApplicationFilterChange()" style="width:300px;">
-        <datalist id="applicationList"></datalist>
+        <div class="app-filter-wrapper" id="appFilterWrapper">
+            <input type="text" id="applicationSearch"
+                   placeholder="Search application or regex (e.g. app.*)..."
+                   onfocus="showAppTreeView()"
+                   onclick="showAppTreeView()"
+                   oninput="handleApplicationSearchInput()"
+                   onchange="handleApplicationFilterChange()"
+                   style="width:300px;"
+                   autocomplete="off">
+            <div id="appTreeDropdown" class="app-treeview-dropdown"></div>
+        </div>
 
         <input type="text" id="hostSearch" list="hostList" placeholder="Search host or regex (e.g. host.*)..." oninput="handleHostSearchInput()" onchange="handleHostFilterChange()" style="width:240px;">
         <datalist id="hostList"></datalist>
@@ -259,11 +403,10 @@
       
         <span id="modelStatus" style="font-size:12px; color:#4169E1;">Unknown</span>
         <span id="wsStatus" style="font-size:12px; color:#10b981;">● Connected</span>
-        <button id="pauseToggleBtn" onclick="togglePause()">⏸</button>
         <button id="toggleRightPanelBtn" onclick="toggleRightPanel()" style="background: var(--control-bg); border: 1px solid var(--border-color); padding: 6px 10px; border-radius: 6px; cursor: pointer;">📋</button>
     </div>
 
-    <div class="grid" id="mainGrid">
+    <div class="grid panel-collapsed" id="mainGrid">
         <div class="charts-wrapper" id="chartsWrapper" ondragover="allowDrop(event)" ondrop="dropOnWrapper(event)">
             <div class="charts-grid" id="chartsContainer"></div>
         </div>
@@ -310,6 +453,7 @@
     <script>
         const DEFAULT_SERIES_COLOR = '#f83838';
         const MIN_SPINNER_DURATION_MS = 500;
+        const MIN_DEBOUCNE_DURATION_MS = 500;
 
         // Top-down filter pipeline state:
         // Stage 1: Kind -> Stage 2: Dimension -> Stage 3: Application -> Stage 4: Host
@@ -322,12 +466,18 @@
         const charts = {};
         let ws = null;
         let isPaused = false;
+        let isSuspended = false;
         let isHistoryLoading = false;
+        let isApplicationsLoading = false;
+        let hasCompletedInitialAppsLoad = false;
+        let pageLoaderStartedAt = performance.now();
+        let pageLoaderHideTimer = null;
         let spinnerStartedAt = 0;
         let spinnerHideTimer = null;
 
         const applicationCache = {};
         const hostCache = {};
+        const appLatestSeenMs = {};
         // kindName -> Set of dimension values
         const kindDimensionsMap = {};
         // dimensionValue -> { kinds: Set, apps: Set, hosts: Set }
@@ -338,12 +488,417 @@
         let hoveredIndex = null;
         let chartHighlightStates = {};
         const appColorMap = {};
+        const treeExpandedState = {};
 
         let appDebounceTimer = null;
         let hostDebounceTimer = null;
         let lastAppliedAppFilter = currentFilter;
         let historyRequestSeq = 0;
         let lastLoadedHistorySignature = '';
+
+        function setPageApplicationsLoading(loading, immediate = false) {
+            const overlay = document.getElementById('pageLoaderOverlay');
+            if (!overlay) return;
+
+            if (pageLoaderHideTimer) {
+                clearTimeout(pageLoaderHideTimer);
+                pageLoaderHideTimer = null;
+            }
+
+            if (loading) {
+                if (!isApplicationsLoading) {
+                    pageLoaderStartedAt = performance.now();
+                }
+                isApplicationsLoading = true;
+                overlay.classList.add('active');
+                overlay.setAttribute('aria-busy', 'true');
+                return;
+            }
+
+            if (immediate || !isApplicationsLoading) {
+                isApplicationsLoading = false;
+                pageLoaderStartedAt = 0;
+                overlay.classList.remove('active');
+                overlay.setAttribute('aria-busy', 'false');
+                return;
+            }
+
+            const elapsed = performance.now() - pageLoaderStartedAt;
+            const remaining = MIN_SPINNER_DURATION_MS - elapsed;
+            if (remaining > 0) {
+                pageLoaderHideTimer = setTimeout(() => {
+                    pageLoaderHideTimer = null;
+                    isApplicationsLoading = false;
+                    pageLoaderStartedAt = 0;
+                    overlay.classList.remove('active');
+                    overlay.setAttribute('aria-busy', 'false');
+                }, remaining);
+            } else {
+                isApplicationsLoading = false;
+                pageLoaderStartedAt = 0;
+                overlay.classList.remove('active');
+                overlay.setAttribute('aria-busy', 'false');
+            }
+        }
+
+        function recordAppLatestTimestamp(appIdent, rawTimestamp) {
+            if (!appIdent) return;
+            const ms = normalizeTimestampMs(rawTimestamp);
+            if (!Number.isNaN(ms)) {
+                if (!appLatestSeenMs[appIdent] || ms > appLatestSeenMs[appIdent]) {
+                    appLatestSeenMs[appIdent] = ms;
+                }
+            } else if (!appLatestSeenMs[appIdent]) {
+                appLatestSeenMs[appIdent] = 0;
+            }
+        }
+
+        function syncAvailableApplicationsFromCache() {
+            availableApplications = Object.keys(applicationCache).sort((a, b) => {
+                const timeDiff = (appLatestSeenMs[b] || 0) - (appLatestSeenMs[a] || 0);
+                if (timeDiff !== 0) return timeDiff;
+                return a.localeCompare(b);
+            });
+        }
+
+        function showAppTreeView() {
+            renderAppTreeView();
+            const dropdown = document.getElementById('appTreeDropdown');
+            if (dropdown) dropdown.classList.add('open');
+        }
+
+        function hideAppTreeView() {
+            const dropdown = document.getElementById('appTreeDropdown');
+            if (dropdown) dropdown.classList.remove('open');
+        }
+
+        document.addEventListener('click', (e) => {
+            const wrapper = document.getElementById('appFilterWrapper');
+            if (wrapper && !wrapper.contains(e.target)) {
+                hideAppTreeView();
+            }
+        });
+
+        function getAppCategoryAndImpact(app) {
+            const appObj = applicationCache[app];
+            if (!appObj || !Array.isArray(appObj.verdicts) || appObj.verdicts.length === 0) {
+                return { category: 'all', impact: 'none' };
+            }
+
+            const cutoffTime = getVerdictWindowCutoff([app]);
+            const validVerdicts = appObj.verdicts.filter(v => {
+                const t = normalizeTimestampMs(v.fullTimestamp || v.time);
+                return (Number.isNaN(t) || t >= cutoffTime) && verdictMatchesHostAndKindDimension(v, app);
+            });
+
+            if (validVerdicts.length === 0) {
+                return { category: 'all', impact: 'none' };
+            }
+
+            const impactRank = { severe: 3, average: 2, low: 1, minor: 1, none: 0 };
+            let bestVerdict = validVerdicts[0];
+            let bestRank = -1;
+
+            validVerdicts.forEach(v => {
+                if (!v.verdict) return;
+                const imp = String(v.verdict.impact || '').trim().toLowerCase();
+                const rank = impactRank[imp] !== undefined ? impactRank[imp] : 0;
+                if (rank > bestRank) {
+                    bestRank = rank;
+                    bestVerdict = v;
+                }
+            });
+
+            const vv = bestVerdict.verdict || {};
+            return {
+                category: (vv.category && String(vv.category).trim()) || 'uncategorized',
+                impact: (vv.impact && String(vv.impact).trim()) || 'none'
+            };
+        }
+
+        function getAppKindDimensionPairs(app) {
+            const appObj = applicationCache[app];
+            const pairs = [];
+
+            if (appObj && appObj.kindDimensions && Object.keys(appObj.kindDimensions).length > 0) {
+                Object.entries(appObj.kindDimensions).forEach(([k, dimSet]) => {
+                    if (currentKindFilter !== 'all' && k !== currentKindFilter) return;
+                    if (dimSet && dimSet.size > 0) {
+                        dimSet.forEach(d => {
+                            if (currentDimensionFilter !== 'all' && d !== currentDimensionFilter) return;
+                            pairs.push({ kind: k, dimension: d });
+                        });
+                    } else if (currentDimensionFilter === 'all') {
+                        pairs.push({ kind: k, dimension: 'none' });
+                    }
+                });
+            }
+
+            if (pairs.length === 0 && appObj && appObj.dimensions && appObj.dimensions.size > 0) {
+                appObj.dimensions.forEach(d => {
+                    if (currentDimensionFilter !== 'all' && d !== currentDimensionFilter) return;
+                    const dimEntry = dimensionEntitiesMap[d];
+                    const matchingKinds = (dimEntry && dimEntry.kinds.size > 0)
+                        ? Array.from(dimEntry.kinds).filter(k => currentKindFilter === 'all' || k === currentKindFilter)
+                        : (currentKindFilter !== 'all' ? [currentKindFilter] : ['unassigned']);
+                    matchingKinds.forEach(k => pairs.push({ kind: k, dimension: d }));
+                });
+            }
+
+            if (pairs.length === 0 && appObj && appObj.kinds && appObj.kinds.size > 0) {
+                appObj.kinds.forEach(k => {
+                    if (currentKindFilter !== 'all' && k !== currentKindFilter) return;
+                    pairs.push({ kind: k, dimension: currentDimensionFilter !== 'all' ? currentDimensionFilter : 'none' });
+                });
+            }
+
+            if (pairs.length === 0) {
+                pairs.push({
+                    kind: currentKindFilter !== 'all' ? currentKindFilter : 'unassigned',
+                    dimension: currentDimensionFilter !== 'all' ? currentDimensionFilter : 'none'
+                });
+            }
+
+            const seen = new Set();
+            return pairs.filter(p => {
+                const key = `${p.kind}||${p.dimension}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+        }
+
+        function renderAppTreeView() {
+            const dropdown = document.getElementById('appTreeDropdown');
+            if (!dropdown) return;
+
+            const inputEl = document.getElementById('applicationSearch');
+            const typedQuery = inputEl ? inputEl.value.trim() : '';
+
+            const stage12Apps = getAppsInCurrentKindAndDimension();
+            const cutoffTime = getVerdictWindowCutoff(stage12Apps);
+
+            const appCandidates = stage12Apps.filter(app =>
+                appMatchesVerdictFilters(app, cutoffTime) &&
+                (!typedQuery || matchesFilter(app, typedQuery))
+            ).sort((a, b) => {
+                const timeDiff = (appLatestSeenMs[b] || 0) - (appLatestSeenMs[a] || 0);
+                if (timeDiff !== 0) return timeDiff;
+                return a.localeCompare(b);
+            });
+
+            // Hierarchy: tree[category][impact][kind][dimension] = [app1, app2, ...]
+            const tree = {};
+            appCandidates.forEach(app => {
+                const { category, impact } = getAppCategoryAndImpact(app);
+                const kdPairs = getAppKindDimensionPairs(app);
+
+                if (!tree[category]) tree[category] = {};
+                if (!tree[category][impact]) tree[category][impact] = {};
+
+                kdPairs.forEach(({ kind, dimension }) => {
+                    if (!tree[category][impact][kind]) tree[category][impact][kind] = {};
+                    if (!tree[category][impact][kind][dimension]) tree[category][impact][kind][dimension] = [];
+                    if (!tree[category][impact][kind][dimension].includes(app)) {
+                        tree[category][impact][kind][dimension].push(app);
+                    }
+                });
+            });
+
+            dropdown.innerHTML = '';
+
+            const header = document.createElement('div');
+            header.className = 'tree-header';
+            header.innerHTML = `<span>Applications (${appCandidates.length})</span>`;
+            if (typedQuery) {
+                const clearBtn = document.createElement('button');
+                clearBtn.type = 'button';
+                clearBtn.className = 'tree-clear-btn';
+                clearBtn.textContent = 'Clear';
+                clearBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (inputEl) inputEl.value = '';
+                    applyApplicationFilterValue();
+                    renderAppTreeView();
+                };
+                header.appendChild(clearBtn);
+            }
+            dropdown.appendChild(header);
+
+            const categories = Object.keys(tree).sort((a, b) => a.localeCompare(b));
+            if (categories.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'tree-empty';
+                empty.textContent = isApplicationsLoading ? 'Loading applications...' : 'No matching applications';
+                dropdown.appendChild(empty);
+                return;
+            }
+
+            const impactOrder = ['severe', 'average', 'low', 'minor', 'none'];
+
+            categories.forEach(cat => {
+                const catKey = 'cat:' + cat;
+                const isCatExpanded = treeExpandedState[catKey] !== false;
+
+                const catNode = document.createElement('div');
+                catNode.className = 'tree-node';
+
+                const impacts = Object.keys(tree[cat]).sort((a, b) => {
+                    const ia = impactOrder.indexOf(a.toLowerCase());
+                    const ib = impactOrder.indexOf(b.toLowerCase());
+                    if (ia !== -1 && ib !== -1) return ia - ib;
+                    if (ia !== -1) return -1;
+                    if (ib !== -1) return 1;
+                    return a.localeCompare(b);
+                });
+
+                const uniqueAppsInCat = new Set();
+                impacts.forEach(imp => {
+                    Object.values(tree[cat][imp]).forEach(dimMap => {
+                        Object.values(dimMap).forEach(apps => apps.forEach(a => uniqueAppsInCat.add(a)));
+                    });
+                });
+
+                let badgeCategoryClass = 'badge-green';
+                if (cat.toLowerCase() === 'failure') badgeCategoryClass = 'badge-red';
+                else if (cat.toLowerCase() === 'operational') badgeCategoryClass = 'badge-yellow';
+                else if (cat.toLowerCase() === 'all') badgeCategoryClass = 'badge-silver';
+
+                const catRow = document.createElement('div');
+                catRow.className = 'tree-row';
+                catRow.innerHTML =
+                    `<span class="tree-toggle">${isCatExpanded ? '▼' : '▶'}</span>` +
+                    `<span class="badge ${badgeCategoryClass}">${cat}</span>` +
+                    `<span class="tree-count">${uniqueAppsInCat.size}</span>`;
+
+                const catChildren = document.createElement('div');
+                catChildren.className = 'tree-children' + (isCatExpanded ? '' : ' collapsed');
+
+                catRow.onclick = (e) => {
+                    e.stopPropagation();
+                    treeExpandedState[catKey] = !isCatExpanded;
+                    renderAppTreeView();
+                };
+
+                impacts.forEach(imp => {
+                    const impKey = catKey + '|imp:' + imp;
+                    const isImpExpanded = treeExpandedState[impKey] === true;
+
+                    const impNode = document.createElement('div');
+                    impNode.className = 'tree-node';
+
+                    const kinds = Object.keys(tree[cat][imp]).sort((a, b) => a.localeCompare(b));
+                    const uniqueAppsInImp = new Set();
+                    kinds.forEach(k => {
+                        Object.values(tree[cat][imp][k]).forEach(apps => apps.forEach(a => uniqueAppsInImp.add(a)));
+                    });
+
+                    let badgeImpactClass = 'text-green';
+                    if (imp.toLowerCase() === 'severe') badgeImpactClass = 'text-red';
+                    else if (imp.toLowerCase() === 'average') badgeImpactClass = 'text-yellow';
+                    else if (imp.toLowerCase() === 'none') badgeImpactClass = 'text-silver';
+
+                    const impRow = document.createElement('div');
+                    impRow.className = 'tree-row';
+                    impRow.innerHTML =
+                        `<span class="tree-toggle">${isImpExpanded ? '▼' : '▶'}</span>` +
+                        `<span class="badge ${badgeImpactClass}">${imp}</span>` +
+                        `<span class="tree-count">${uniqueAppsInImp.size}</span>`;
+
+                    const impChildren = document.createElement('div');
+                    impChildren.className = 'tree-children' + (isImpExpanded ? '' : ' collapsed');
+
+                    impRow.onclick = (e) => {
+                        e.stopPropagation();
+                        treeExpandedState[impKey] = !isImpExpanded;
+                        renderAppTreeView();
+                    };
+
+                    kinds.forEach(kind => {
+                        const kindKey = impKey + '|kind:' + kind;
+                        const isKindExpanded = treeExpandedState[kindKey] === true;
+
+                        const kindNode = document.createElement('div');
+                        kindNode.className = 'tree-node';
+
+                        const dims = Object.keys(tree[cat][imp][kind]).sort((a, b) => a.localeCompare(b));
+                        const uniqueAppsInKind = new Set();
+                        dims.forEach(d => tree[cat][imp][kind][d].forEach(a => uniqueAppsInKind.add(a)));
+
+                        const kindRow = document.createElement('div');
+                        kindRow.className = 'tree-row';
+                        kindRow.innerHTML =
+                            `<span class="tree-toggle">${isKindExpanded ? '▼' : '▶'}</span>` +
+                            `<span class="tree-kind-label">${kind}</span>` +
+                            `<span class="tree-count">${uniqueAppsInKind.size}</span>`;
+
+                        const kindChildren = document.createElement('div');
+                        kindChildren.className = 'tree-children' + (isKindExpanded ? '' : ' collapsed');
+
+                        kindRow.onclick = (e) => {
+                            e.stopPropagation();
+                            treeExpandedState[kindKey] = !isKindExpanded;
+                            renderAppTreeView();
+                        };
+
+                        dims.forEach(dim => {
+                            const dimKey = kindKey + '|dim:' + dim;
+                            const isDimExpanded = treeExpandedState[dimKey] === true;
+
+                            const dimNode = document.createElement('div');
+                            dimNode.className = 'tree-node';
+
+                            const appsInDim = tree[cat][imp][kind][dim];
+
+                            const dimRow = document.createElement('div');
+                            dimRow.className = 'tree-row';
+                            dimRow.innerHTML =
+                                `<span class="tree-toggle">${isDimExpanded ? '▼' : '▶'}</span>` +
+                                `<span class="tree-dim-label">${dim}</span>` +
+                                `<span class="tree-count">${appsInDim.length}</span>`;
+
+                            const dimChildren = document.createElement('div');
+                            dimChildren.className = 'tree-children' + (isDimExpanded ? '' : ' collapsed');
+
+                            dimRow.onclick = (e) => {
+                                e.stopPropagation();
+                                treeExpandedState[dimKey] = !isDimExpanded;
+                                renderAppTreeView();
+                            };
+
+                            appsInDim.forEach(app => {
+                                const appRow = document.createElement('div');
+                                appRow.className = 'tree-row' + (currentFilter === app ? ' selected-app' : '');
+                                appRow.innerHTML = `<span style="opacity:0.6;">•</span><span>${app}</span>`;
+                                appRow.onclick = (e) => {
+                                    e.stopPropagation();
+                                    if (inputEl) inputEl.value = app;
+                                    hideAppTreeView();
+                                    applyApplicationFilterValue();
+                                };
+                                dimChildren.appendChild(appRow);
+                            });
+
+                            dimNode.appendChild(dimRow);
+                            dimNode.appendChild(dimChildren);
+                            kindChildren.appendChild(dimNode);
+                        });
+
+                        kindNode.appendChild(kindRow);
+                        kindNode.appendChild(kindChildren);
+                        impChildren.appendChild(kindNode);
+                    });
+
+                    impNode.appendChild(impRow);
+                    impNode.appendChild(impChildren);
+                    catChildren.appendChild(impNode);
+                });
+
+                catNode.appendChild(catRow);
+                catNode.appendChild(catChildren);
+                dropdown.appendChild(catNode);
+            });
+        }
 
         function getSelectedPeriodSec() {
             const el = document.getElementById('timeframeSelect');
@@ -652,6 +1207,22 @@
                 kindDimensionsMap[cleanKind] = new Set();
             }
 
+            if (appIdent) {
+                ensureAppCache(appIdent);
+                if (cleanKind) {
+                    applicationCache[appIdent].kinds.add(cleanKind);
+                    if (!applicationCache[appIdent].kindDimensions[cleanKind]) {
+                        applicationCache[appIdent].kindDimensions[cleanKind] = new Set();
+                    }
+                }
+                dims.forEach(d => {
+                    applicationCache[appIdent].dimensions.add(d);
+                    if (cleanKind) {
+                        applicationCache[appIdent].kindDimensions[cleanKind].add(d);
+                    }
+                });
+            }
+
             dims.forEach(d => {
                 if (cleanKind) {
                     kindDimensionsMap[cleanKind].add(d);
@@ -755,7 +1326,7 @@
             dimSelect.value = currentDimensionFilter;
         }
 
-        function clearAppAndHostFilters() {
+        function clearAppAndHostFilters(withFilter) {
             currentFilter = '';
             lastAppliedAppFilter = '';
             lastLoadedHistorySignature = '';
@@ -794,6 +1365,7 @@
         }
 
         function handleKindChange() {
+            isSuspended = true;
             currentKindFilter = document.getElementById('kindSelect').value || 'all';
             lastLoadedHistorySignature = '';
             syncPeriodIntervalState();
@@ -804,9 +1376,11 @@
             if (isAppFilterProvided()) {
                 loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
             }
+            isSuspended = false;
         }
 
         function handleDimensionChange() {
+            isSuspended = true;
             currentDimensionFilter = document.getElementById('dimensionSelect').value || 'all';
             lastLoadedHistorySignature = '';
             syncPeriodIntervalState();
@@ -817,6 +1391,7 @@
             if (isAppFilterProvided()) {
                 loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
             }
+            isSuspended = false;
         }
 
         function syncHostInputWithAppFilter() {
@@ -846,15 +1421,20 @@
         }
 
         function handleApplicationSearchInput() {
+            showAppTreeView();
             clearTimeout(appDebounceTimer);
+            isSuspended = true;
             appDebounceTimer = setTimeout(() => {
                 applyApplicationFilterValue();
-            }, 500);
+                isSuspended = false;
+            }, MIN_DEBOUCNE_DURATION_MS);
         }
 
         function handleApplicationFilterChange() {
             clearTimeout(appDebounceTimer);
+            isSuspended = true;
             applyApplicationFilterValue();
+            isSuspended = false;
         }
 
         function applyApplicationFilterValue() {
@@ -872,6 +1452,10 @@
 
             syncHostInputWithAppFilter();
             applyFilterPipeline();
+
+            if (nextFilter.length < 2) {
+                return;
+            }
 
             if (isAppFilterProvided()) {
                 loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
@@ -924,11 +1508,15 @@
 
                 sortedMessages.forEach(msg => {
                     if (msg && typeof msg === 'object') {
+                        if (msg.ident) {
+                            recordAppLatestTimestamp(msg.ident, msg.timestamp);
+                        }
                         processIncomingMessage(msg, { batchMode: true });
                     }
                 });
 
                 lastLoadedHistorySignature = signature;
+                syncAvailableApplicationsFromCache();
                 syncHostInputWithAppFilter();
                 updateFilterLists();
                 refreshAllViews();
@@ -945,7 +1533,7 @@
             clearTimeout(hostDebounceTimer);
             hostDebounceTimer = setTimeout(() => {
                 handleHostFilterChange();
-            }, 200);
+            }, MIN_DEBOUCNE_DURATION_MS);
         }
 
         function handleHostFilterChange() {
@@ -962,7 +1550,9 @@
         function handleTopToggleChange() {
             const top5Enabled = document.getElementById('top5FilterToggle') ? document.getElementById('top5FilterToggle').checked : true;
             localStorage.setItem('top5FilterEnabled', top5Enabled);
-            applyFilterPipeline();
+            for (const key in charts) {
+                redrawChart(key);
+            }
         }
 
         function appMatchesKindAndDimension(app) {
@@ -1081,18 +1671,20 @@
         }
 
         function togglePause() {
-            isPaused = !isPaused;
-            updateConnectionStatusUI();
-
             if (isPaused) {
+                isPaused = false;
+                updateConnectionStatusUI();
+                fetchApplications({ showLoader: !hasCompletedInitialAppsLoad });
+                connectWS();
+            } else {
+                isPaused = true;
                 setChartsLoading(false, true);
+                setPageApplicationsLoading(false, true);
                 if (ws) {
                     ws.close();
                     ws = null;
                 }
-            } else {
-                fetchApplications();
-                connectWS();
+                updateConnectionStatusUI();
             }
         }
 
@@ -1129,9 +1721,19 @@
 
         function ensureAppCache(ident) {
             if (!applicationCache[ident]) {
-                applicationCache[ident] = { rawSeries: {}, verdicts: [], hosts: new Set() };
-            } else if (!applicationCache[ident].hosts) {
-                applicationCache[ident].hosts = new Set();
+                applicationCache[ident] = {
+                    rawSeries: {},
+                    verdicts: [],
+                    hosts: new Set(),
+                    kinds: new Set(),
+                    dimensions: new Set(),
+                    kindDimensions: {}
+                };
+            } else {
+                if (!applicationCache[ident].hosts) applicationCache[ident].hosts = new Set();
+                if (!applicationCache[ident].kinds) applicationCache[ident].kinds = new Set();
+                if (!applicationCache[ident].dimensions) applicationCache[ident].dimensions = new Set();
+                if (!applicationCache[ident].kindDimensions) applicationCache[ident].kindDimensions = {};
             }
         }
 
@@ -1275,9 +1877,13 @@
         }
 
         function getAllKnownApps() {
-            const appsSet = new Set(Object.keys(applicationCache));
-            availableApplications.forEach(a => appsSet.add(a));
-            return Array.from(appsSet);
+            const appsSet = new Set(availableApplications);
+            Object.keys(applicationCache).forEach(a => appsSet.add(a));
+            return Array.from(appsSet).sort((a, b) => {
+                const timeDiff = (appLatestSeenMs[b] || 0) - (appLatestSeenMs[a] || 0);
+                if (timeDiff !== 0) return timeDiff;
+                return a.localeCompare(b);
+            });
         }
 
         function getAllKnownHosts() {
@@ -1390,41 +1996,33 @@
                 const latestA = seriesA.length > 0 ? (seriesA[seriesA.length - 1].val || 0) : 0;
                 const latestB = seriesB.length > 0 ? (seriesB[seriesB.length - 1].val || 0) : 0;
 
-                return latestB - latestA;
+                if (latestB !== latestA) return latestB - latestA;
+
+                const timeDiff = (appLatestSeenMs[b] || 0) - (appLatestSeenMs[a] || 0);
+                if (timeDiff !== 0) return timeDiff;
+                return a.localeCompare(b);
             }).slice(0, effectiveLimit);
         }
 
         function updateFilterLists() {
             updateKindAndDimensionComboboxes();
 
-            const appDatalist = document.getElementById('applicationList');
-            const hostDatalist = document.getElementById('hostList');
-            if (!appDatalist || !hostDatalist) return;
-
-            const stage12Apps = getAppsInCurrentKindAndDimension();
-            const cutoffTime = getVerdictWindowCutoff(stage12Apps);
-            let appCandidates = stage12Apps.filter(app =>
-                appMatchesVerdictFilters(app, cutoffTime)
-            ).sort((a, b) => a.localeCompare(b));
-            if (!isAppFilterProvided()) {
-                appCandidates = limitToTopN(appCandidates, applicationCache, 'InRequests', 5);
+            const dropdown = document.getElementById('appTreeDropdown');
+            if (dropdown && dropdown.classList.contains('open')) {
+                renderAppTreeView();
             }
 
-            appDatalist.innerHTML = '';
-            appCandidates.forEach(app => {
-                const opt = document.createElement('option');
-                opt.value = app;
-                appDatalist.appendChild(opt);
-            });
+            const hostDatalist = document.getElementById('hostList');
+            if (!hostDatalist) return;
 
-            // Fulfill host filter options according to applications matched by app filter
+            const stage12Apps = getAppsInCurrentKindAndDimension();
+
             let hostCandidates = [];
             if (isAppFilterProvided()) {
                 const stage3Apps = getAppsFilteredThroughStage3();
                 hostCandidates = getHostsInCurrentKindDimensionAndApps(stage3Apps).sort((a, b) => a.localeCompare(b));
             } else {
-                const allHosts = getHostsInCurrentKindDimensionAndApps(stage12Apps).sort((a, b) => a.localeCompare(b));
-                hostCandidates = limitToTopN(allHosts, hostCache, 'HostCPU', 5);
+                hostCandidates = getHostsInCurrentKindDimensionAndApps(stage12Apps).sort((a, b) => a.localeCompare(b));
             }
 
             hostDatalist.innerHTML = '';
@@ -1479,17 +2077,44 @@
             return color;
         }
 
-        async function fetchApplications() {
+        async function fetchApplications(options = {}) {
             if (isPaused) return;
+            const shouldShowPageLoader = Boolean(options.showLoader || !hasCompletedInitialAppsLoad);
+            if (shouldShowPageLoader) {
+                setPageApplicationsLoading(true);
+            }
+
             try {
                 const res = await fetch('{{.ListPath}}');
-                if (isPaused) return;
+                if (!res.ok || isPaused) return;
                 const data = await res.json();
                 if (isPaused) return;
-                if (data && data.applications) {
-                    availableApplications = Object.keys(data.applications);
-                    availableApplications.forEach(key => {
+
+                const messages = extractHistoryMessages(data);
+                let ingestedAnyMessage = false;
+
+                if (Array.isArray(messages) && messages.length > 0) {
+                    const sortedMessages = [...messages].sort((a, b) => {
+                        const aMs = normalizeTimestampMs(a && a.timestamp);
+                        const bMs = normalizeTimestampMs(b && b.timestamp);
+                        if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) return aMs - bMs;
+                        return 0;
+                    });
+
+                    sortedMessages.forEach(msg => {
+                        if (msg && typeof msg === 'object' && msg.ident) {
+                            ingestedAnyMessage = true;
+                            recordAppLatestTimestamp(msg.ident, msg.timestamp);
+                            processIncomingMessage(msg, { batchMode: true });
+                        }
+                    });
+                }
+
+                if (!ingestedAnyMessage && data && data.applications && typeof data.applications === 'object') {
+                    const listApps = Object.keys(data.applications);
+                    listApps.forEach(key => {
                         ensureAppCache(key);
+                        recordAppLatestTimestamp(key, data.applications[key] && data.applications[key].timestamp);
                         const appMeta = data.applications[key];
                         if (appMeta && Array.isArray(appMeta.hosts)) {
                             appMeta.hosts.forEach(h => {
@@ -1504,30 +2129,19 @@
                     });
                 }
 
-                const activeRes = await fetch('{{.ActivePath}}');
-                if (isPaused) return;
-                const activeData = await activeRes.json();
-                if (isPaused) return;
-                if (activeData) {
-                    ingestKindDimensionPayload(activeData, activeData.application || null, activeData.host || null);
-
-                    if (hasSpecificKindOrDimensionSelected()) {
-                        if (activeData.application && !currentFilter) {
-                            currentFilter = activeData.application;
-                            lastAppliedAppFilter = currentFilter;
-                            document.getElementById('applicationSearch').value = currentFilter;
-                            loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
-                        }
-                        if (activeData.host && !currentHostFilter) {
-                            currentHostFilter = activeData.host;
-                            document.getElementById('hostSearch').value = currentHostFilter;
-                        }
-                    }
-                }
+                syncAvailableApplicationsFromCache();
                 syncHostInputWithAppFilter();
                 updateFilterLists();
-            } catch(err) {
+                if (ingestedAnyMessage && !isSuspended) {
+                    refreshAllViews();
+                }
+            } catch (err) {
                 console.error("Failed to load applications from API", err);
+            } finally {
+                hasCompletedInitialAppsLoad = true;
+                if (shouldShowPageLoader) {
+                    setPageApplicationsLoading(false);
+                }
             }
         }
 
@@ -1541,6 +2155,7 @@
         }
 
         window.addEventListener('DOMContentLoaded', async () => {
+            setPageApplicationsLoading(true);
             syncPeriodIntervalState();
 
             const savedTheme = localStorage.getItem('selectedTheme') || 'solar';
@@ -1577,8 +2192,8 @@
                 maximizedChartKey = savedMax;
             }
 
-            setInterval(fetchApplications, 5000);
-            await fetchApplications();
+            setInterval(() => fetchApplications({ showLoader: false }), 5000);
+            await fetchApplications({ showLoader: true });
             refreshAllViews();
             if (isAppFilterProvided()) {
                 loadHistoryForSelectedPeriod(currentFilter, getSelectedPeriodSec());
@@ -1618,17 +2233,20 @@
         });
 
         window.addEventListener('DOMContentLoaded', () => {
-            const savedWidth = localStorage.getItem('verdictWidth');
-            if (savedWidth && !localStorage.getItem('isPanelCollapsed')) {
-                mainGrid.style.gridTemplateColumns = 'minmax(0, 1fr) 8px ' + savedWidth + 'px';
-            }
             const savedCollapsed = localStorage.getItem('isPanelCollapsed');
-            if (savedCollapsed === 'true') {
+            if (savedCollapsed === 'false') {
+                isPanelCollapsed = false;
+                mainGrid.classList.remove('panel-collapsed');
+                const savedWidth = localStorage.getItem('verdictWidth');
+                if (savedWidth) {
+                    mainGrid.style.gridTemplateColumns = 'minmax(0, 1fr) 8px ' + savedWidth + 'px';
+                }
+            } else {
                 isPanelCollapsed = true;
                 mainGrid.classList.add('panel-collapsed');
-                const btn = document.getElementById('toggleRightPanelBtn');
-                if (btn) btn.innerText = '📋';
             }
+            const btn = document.getElementById('toggleRightPanelBtn');
+            if (btn) btn.innerText = '📋';
         });
 
         const correlationLinePlugin = {
@@ -2066,7 +2684,7 @@
             }
         }
 
-        let isPanelCollapsed = false;
+        let isPanelCollapsed = true;
 
         function toggleRightPanel() {
             isPanelCollapsed = !isPanelCollapsed;
@@ -2104,10 +2722,12 @@
             localStorage.removeItem('isPanelCollapsed');
             localStorage.removeItem('top5FilterEnabled');
             localStorage.removeItem('chartHighlightStates');
-            isPanelCollapsed = false;
-            mainGrid.classList.remove('panel-collapsed');
+
+            isPanelCollapsed = true;
+            mainGrid.classList.add('panel-collapsed');
             const btn = document.getElementById('toggleRightPanelBtn');
             if (btn) btn.innerText = '📋';
+
             mainGrid.style.gridTemplateColumns = 'minmax(0, 1fr) 8px 540px';
             selectedTimeLabel = null;
             selectedVerdictRecord = null;
@@ -2298,6 +2918,7 @@
         }
 
         function changeTimeframe() {
+            isSuspended = true;
             const totalWindowSec = syncPeriodIntervalState();
             lastLoadedHistorySignature = '';
             updateFilterLists();
@@ -2312,6 +2933,7 @@
                 for (const key in charts) { redrawChart(key); }
                 rebuildVerdictTable();
             }
+            isSuspended = false;
         }
 
         function applyBoundaryDatasets(c, maxUp, minLo, avgMe) {
@@ -2501,6 +3123,7 @@
             const isNew = !applicationCache[ident];
             ensureAppCache(ident);
             if (isNew) {
+                syncAvailableApplicationsFromCache();
                 updateFilterLists();
             }
         }
@@ -2617,6 +3240,7 @@
             const prevMatchingApps = batchMode ? null : new Set(getMatchingApps());
 
             addApplication(appIdent);
+            recordAppLatestTimestamp(appIdent, v.timestamp);
             const incomingMs = normalizeTimestampMs(v.timestamp);
             const timeLabel = Number.isNaN(incomingMs)
                 ? new Date(v.timestamp).toLocaleTimeString()
@@ -2688,6 +3312,8 @@
 
             if (batchMode) return;
 
+            syncAvailableApplicationsFromCache();
+
             const matchingApps = getMatchingApps();
             const matchingSetChanged =
                 matchingApps.length !== prevMatchingApps.size ||
@@ -2754,6 +3380,7 @@
             };
 
             socket.onmessage = function(event) {
+                if (isSuspended) return;
                 if (isPaused || ws !== socket) return;
                 const v = JSON.parse(event.data);
                 processIncomingMessage(v);

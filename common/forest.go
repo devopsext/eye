@@ -79,5 +79,5 @@ func init() {
 	profileKinds[ForestProfilerKind15Minutes] = "15mins"
 	profileKinds[ForestProfilerKind10Minutes] = "10mins"
 	profileKinds[ForestProfilerKind5Minutes] = "5mins"
-	profileKinds[ForestProfilerKindMinute] = "minute"
+	profileKinds[ForestProfilerKindMinute] = "min"
 }
