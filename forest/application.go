@@ -439,7 +439,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"App CPU Limit / Cgroup Throttle",
 		"App CPU saturated while host CPU and memory remain normal",
 		ApplicationCasePattern{
@@ -455,7 +455,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Edge Rejection / Fast Fail",
 		"Inbound errors high while inbound latency drops to minimum",
 		ApplicationCasePattern{
@@ -471,7 +471,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Heavy Payload / Slowloris",
 		"Inbound througput high with low requests and high memory saturation",
 		ApplicationCasePattern{
@@ -487,7 +487,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Fast Bypass / Regression Bug",
 		"Inbound latency drops to zero and zero outbound calls",
 		ApplicationCasePattern{
@@ -503,7 +503,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Egress Bandwidth Flooding",
 		"Outbound throughput spikes while Outbound requests and saturation remain normal",
 		ApplicationCasePattern{
@@ -519,7 +519,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelNormal,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"GC Stop-The-World Freeze",
 		"App memory pinned at high watermark with CPU spikes from GC threads",
 		ApplicationCasePattern{
@@ -535,7 +535,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Client Disconnect / Timeout",
 		"Inbound errors up with near-zero downstream impact",
 		ApplicationCasePattern{
@@ -551,7 +551,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"App Memory Leak / OOM Thrash",
 		"App memory hits cgroup limit causing kernel page reclamation thrashing",
 		ApplicationCasePattern{
@@ -567,7 +567,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Hyper-Aggressive GC / Memory Starvation",
 		"App memory pinned near 0% while App CPU is pinned at 100%",
 		ApplicationCasePattern{
@@ -583,7 +583,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelNormal,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Client Abort / Orphaned Compute",
 		"High inbound errors while outbound traffic continues running normally",
 		ApplicationCasePattern{
@@ -599,7 +599,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelNormal,
 		})
 
-	cases.Add(common.CaseImpactAverage, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactAverage, common.CaseCategoryDegraded,
 		"Poison Pill / DLQ Redrive Loop",
 		"Zero inbound traffic with high CPU and surging outbound retry errors",
 		ApplicationCasePattern{
@@ -631,7 +631,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Downstream / Backend Stall",
 		"Outbound latency/errors surge and backpressure into ingress",
 		ApplicationCasePattern{
@@ -647,7 +647,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelHigh,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Thread Deadlock / Pool Hang",
 		"Extreme inbound latency with zero CPU and no errors",
 		ApplicationCasePattern{
@@ -663,7 +663,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Retry Amplification Storm",
 		"Out requests to In requests ratio spikes far above historical norm",
 		ApplicationCasePattern{
@@ -679,7 +679,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelHigh,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Network Partition / TCP Blackhole",
 		"Outbound attempts stay up while outbound timeouts explode",
 		ApplicationCasePattern{
@@ -695,7 +695,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelHigh,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"App OOM-Kill CrashLoop",
 		"App memory drops to near 0% after 100% breach; crash loop restarts",
 		ApplicationCasePattern{
@@ -711,7 +711,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Host Kernel OOM Lockup",
 		"Host memory pinned at 100%; total freeze",
 		ApplicationCasePattern{
@@ -727,7 +727,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelHigh,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Zombie Worker / Cold Init Deadlock",
 		"App memory flat near 0% with 0% CPU; incoming requests fail instantly",
 		ApplicationCasePattern{
@@ -743,7 +743,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"FD / Ephemeral Port Exhaustion",
 		"Fast failure on inbound/outbound connection creation with normal CPU/memory",
 		ApplicationCasePattern{
@@ -759,7 +759,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelHigh,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"DNS Resolution Outage",
 		"Outbound traffic drops with fast DNS resolution failures; ingress times out",
 		ApplicationCasePattern{
@@ -775,7 +775,7 @@ func NewApplicationCases() *ApplicationCases {
 			outErrors:     common.CaseLevelHigh,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Cloud Hypervisor Steal / Throttling",
 		"Latency surges despite zero App/Host CPU usage; hypervisor steal time pinned",
 		ApplicationCasePattern{

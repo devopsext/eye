@@ -56,34 +56,29 @@ func (ps *Handlers) FindHttpHandler(name string) HttpHandler {
 	return nil
 }
 
-func (ps *Handlers) FrameSubscribers() []ModelFrameSubscriber {
-
-	r := []ModelFrameSubscriber{}
+func subscribers[T any](ps *Handlers, _ T) []T {
+	var r []T
 	for _, h := range ps.list {
 		if utils.IsEmpty(h) {
 			continue
 		}
-		s, ok := h.(ModelFrameSubscriber)
-		if ok {
+		if s, ok := h.(T); ok {
 			r = append(r, s)
 		}
 	}
 	return r
 }
 
-func (ps *Handlers) StateSubscribers() []ModelStateSubscriber {
+func (ps *Handlers) FrameSubscribers() []ModelFrameSubscriber {
+	return subscribers(ps, ModelFrameSubscriber(nil))
+}
 
-	r := []ModelStateSubscriber{}
-	for _, h := range ps.list {
-		if utils.IsEmpty(h) {
-			continue
-		}
-		s, ok := h.(ModelStateSubscriber)
-		if ok {
-			r = append(r, s)
-		}
-	}
-	return r
+func (ps *Handlers) StateSubscribers() []ModelStateSubscriber {
+	return subscribers(ps, ModelStateSubscriber(nil))
+}
+
+func (ps *Handlers) AnomalySubscribers() []ModelAnomalySubscriber {
+	return subscribers(ps, ModelAnomalySubscriber(nil))
 }
 
 func NewHandlers() *Handlers {

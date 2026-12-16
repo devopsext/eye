@@ -154,12 +154,12 @@ var forestModelOptions = model.ForestModelOptions{
 	Dimensions:        strings.Split(envStringExpand("FOREST_MODEL_DIMENSIONS", ""), ","),
 	EngineTTL:         envGet("FOREST_MODEL_ENGINE_TTL", "1h").(string),
 	DetectTTL:         envGet("FOREST_MODEL_DETECT_TTL", "5m").(string),
-	DetectMass:        envGet("FOREST_MODEL_DETECT_MASS", 10.0).(float64),
 	DetectCategories:  envGet("FOREST_MODEL_DETECT_CATEGORIES", "").(string),
 	DetectImpacts:     envGet("FOREST_MODEL_DETECT_IMPACTS", "").(string),
 	DetectScore:       envGet("FOREST_MODEL_DETECT_SCORE", 5).(int),
 	DetectConcurrency: envGet("FOREST_MODEL_DETECT_CONCURRENCY", 50).(int),
 	TrainConcurrency:  envGet("FOREST_MODEL_TRAIN_CONCURRENCY", 50).(int),
+	DegradationMass:   envGet("FOREST_MODEL_DEGRADATION_MASS", 90.0).(float64),
 	ApplicationOptions: forest.ApplicationEngineOptions{
 		Path:                  envGet("FOREST_MODEL_APP_PATH", "").(string),
 		TreesNumber:           envGet("FOREST_MODEL_APP_TREES_NUMBER", model.ForestModelTreesNumber).(int),
@@ -227,8 +227,12 @@ func NewServerCommand(wg *sync.WaitGroup) *cobra.Command {
 			handlers.Add(handler.NewHttpApplicationHandler(httpApplicationHandlerOptions, obs))
 			handlers.Add(handler.NewHttpInspectHandler(httpInspectHandlerOptions, obs))
 
+			anomalySubs := []common.ModelAnomalySubscriber{}
+			anomalySubs = append(anomalySubs, notifiers.Subscribers()...)
+			anomalySubs = append(anomalySubs, handlers.AnomalySubscribers()...)
+
 			modelSubscribers := &common.ModelSubscribers{
-				Anomalies: notifiers.Subscribers(),
+				Anomalies: anomalySubs,
 				Frames:    handlers.FrameSubscribers(),
 				States:    handlers.StateSubscribers(),
 			}
@@ -350,8 +354,8 @@ func NewServerCommand(wg *sync.WaitGroup) *cobra.Command {
 	flags.StringSliceVar(&forestModelOptions.Dimensions, "forest-model-dimensions", forestModelOptions.Dimensions, "Forest model dimensions")
 	flags.StringVar(&forestModelOptions.EngineTTL, "forest-model-engine-ttl", forestModelOptions.EngineTTL, "Forest model engine ttl")
 	flags.StringVar(&forestModelOptions.DetectTTL, "forest-model-detect-ttl", forestModelOptions.DetectTTL, "Forest model detect ttl")
-	flags.Float64Var(&forestModelOptions.DetectMass, "forest-model-detect-mass", forestModelOptions.DetectMass, "Forest model detect mass threshold")
 	flags.IntVar(&forestModelOptions.DetectConcurrency, "forest-model-detect-concurrency", forestModelOptions.DetectConcurrency, "Forest model detect concurrency")
+	flags.Float64Var(&forestModelOptions.DegradationMass, "forest-model-degradation-mass", forestModelOptions.DegradationMass, "Forest model degradation mass threshold")
 	// add application options ....
 
 	// Slack

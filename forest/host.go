@@ -247,7 +247,7 @@ func NewHostCases() *HostCases {
 			hostMem: common.CaseLevelLow,
 		})
 
-	cases.Add(common.CaseImpactSevere, common.CaseCategoryFailure,
+	cases.Add(common.CaseImpactSevere, common.CaseCategoryDegraded,
 		"Host Kernel OOM Lockup",
 		"Host memory pinned at 100%; total freeze",
 		HostCasePattern{

@@ -9,7 +9,6 @@ import (
 )
 
 type ModelAnomaly interface {
-	ID() string
 	Begin() Stamp
 	End() Stamp
 }
@@ -94,8 +93,8 @@ type ModelSubscribers struct {
 }
 
 type ModelStatus struct {
-	Trained  int
-	Detected int
+	Engines   int
+	Anomalies int
 }
 
 type Model interface {

@@ -198,6 +198,18 @@
             padding: 1px 6px;
             border-radius: 10px;
         }
+        .tree-app-meta {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 10px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+        .tree-app-score {
+            opacity: 0.9;
+            font-weight: 600;
+        }
         .tree-empty {
             padding: 10px;
             text-align: center;
@@ -579,6 +591,18 @@
             }
         });
 
+        function getDisplayAppName(app) {
+            if (!app) return '';
+            const parts = String(app).split('/').filter(Boolean);
+            return parts.length > 0 ? parts[parts.length - 1] : String(app);
+        }
+
+        function matchesApplicationQuery(app, queryVal) {
+            if (!queryVal) return true;
+            const displayName = getDisplayAppName(app);
+            return matchesFilter(app, queryVal) || (displayName !== app && matchesFilter(displayName, queryVal));
+        }
+
         function getAppCategoryAndImpact(app) {
             const appObj = applicationCache[app];
             if (!appObj || !Array.isArray(appObj.verdicts) || appObj.verdicts.length === 0) {
@@ -614,6 +638,95 @@
                 category: (vv.category && String(vv.category).trim()) || 'uncategorized',
                 impact: (vv.impact && String(vv.impact).trim()) || 'none'
             };
+        }
+
+        function getAppEntriesAndScoreInScope(app, impactVal, kindVal, dimVal, cutoffTime) {
+            const appObj = applicationCache[app];
+            if (!appObj) {
+                return { entryCount: 0, score: null, scoreText: '-' };
+            }
+
+            const allVerdicts = Array.isArray(appObj.verdicts) ? appObj.verdicts : [];
+
+            let scoped = allVerdicts.filter(v => {
+                if (!v) return false;
+                const vv = v.verdict || v;
+                const t = normalizeTimestampMs(v.fullTimestamp || v.time);
+                if (!Number.isNaN(t) && cutoffTime !== undefined && t < cutoffTime) return false;
+                if (!verdictMatchesHostAndKindDimension(v, app)) return false;
+
+                const vImp = (vv.impact !== undefined && vv.impact !== null && String(vv.impact).trim() !== '')
+                    ? String(vv.impact).trim()
+                    : 'none';
+                if (impactVal && vImp !== impactVal) return false;
+
+                const vKind = v.kind || vv.kind || null;
+                if (kindVal && kindVal !== 'unassigned' && vKind && String(vKind).trim() !== kindVal) {
+                    return false;
+                }
+
+                const vDim = v.dimension || vv.dimension || null;
+                if (dimVal && dimVal !== 'none' && vDim && String(vDim).trim() !== dimVal) {
+                    return false;
+                }
+                return true;
+            });
+
+            if (scoped.length === 0 && allVerdicts.length > 0) {
+                scoped = [...allVerdicts];
+            }
+
+            scoped.sort((a, b) => normalizeTimestampMs(b.fullTimestamp || b.time) - normalizeTimestampMs(a.fullTimestamp || a.time));
+
+            let latestScore = null;
+            let latestScoreText = '-';
+            for (const entry of scoped) {
+                const vv = (entry && entry.verdict) ? entry.verdict : entry;
+                const rawScore = vv ? vv.score : undefined;
+                if (rawScore !== undefined && rawScore !== null && rawScore !== '') {
+                    const num = Number(rawScore);
+                    if (Number.isFinite(num)) {
+                        latestScore = num;
+                        latestScoreText = Number.isInteger(num) ? String(num) : num.toFixed(2);
+                    } else {
+                        latestScoreText = String(rawScore);
+                    }
+                    break;
+                }
+            }
+
+            let entryCount = scoped.length;
+            if (entryCount === 0 && appObj.rawSeries) {
+                entryCount = Object.values(appObj.rawSeries).reduce(
+                    (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+                    0
+                );
+            }
+
+            return {
+                entryCount,
+                score: latestScore,
+                scoreText: latestScoreText
+            };
+        }
+
+        function getImpactGroupScore(cat, imp, kindsMap, cutoffTime) {
+            let maxScore = null;
+            let bestScoreText = '-';
+
+            Object.entries(kindsMap).forEach(([kind, dimMap]) => {
+                Object.entries(dimMap).forEach(([dim, apps]) => {
+                    apps.forEach(app => {
+                        const stats = getAppEntriesAndScoreInScope(app, imp, kind, dim, cutoffTime);
+                        if (stats.score !== null && (maxScore === null || stats.score > maxScore)) {
+                            maxScore = stats.score;
+                            bestScoreText = stats.scoreText;
+                        }
+                    });
+                });
+            });
+
+            return { score: maxScore, scoreText: bestScoreText };
         }
 
         function getAppKindDimensionPairs(app) {
@@ -680,14 +793,10 @@
 
             const appCandidates = stage12Apps.filter(app =>
                 appMatchesVerdictFilters(app, cutoffTime) &&
-                (!typedQuery || matchesFilter(app, typedQuery))
-            ).sort((a, b) => {
-                const timeDiff = (appLatestSeenMs[b] || 0) - (appLatestSeenMs[a] || 0);
-                if (timeDiff !== 0) return timeDiff;
-                return a.localeCompare(b);
-            });
+                (!typedQuery || matchesApplicationQuery(app, typedQuery))
+            );
 
-            // Hierarchy: tree[category][impact][kind][dimension] = [app1, app2, ...]
+            // Hierarchy: category -> impact -> kind -> dimension -> application
             const tree = {};
             appCandidates.forEach(app => {
                 const { category, impact } = getAppCategoryAndImpact(app);
@@ -760,7 +869,7 @@
                 });
 
                 let badgeCategoryClass = 'badge-green';
-                if (cat.toLowerCase() === 'failure') badgeCategoryClass = 'badge-red';
+                if (cat.toLowerCase() === 'degraded') badgeCategoryClass = 'badge-red';
                 else if (cat.toLowerCase() === 'operational') badgeCategoryClass = 'badge-yellow';
                 else if (cat.toLowerCase() === 'all') badgeCategoryClass = 'badge-silver';
 
@@ -793,6 +902,8 @@
                         Object.values(tree[cat][imp][k]).forEach(apps => apps.forEach(a => uniqueAppsInImp.add(a)));
                     });
 
+                    const { scoreText: impactScoreText } = getImpactGroupScore(cat, imp, tree[cat][imp], cutoffTime);
+
                     let badgeImpactClass = 'text-green';
                     if (imp.toLowerCase() === 'severe') badgeImpactClass = 'text-red';
                     else if (imp.toLowerCase() === 'average') badgeImpactClass = 'text-yellow';
@@ -803,7 +914,9 @@
                     impRow.innerHTML =
                         `<span class="tree-toggle">${isImpExpanded ? '▼' : '▶'}</span>` +
                         `<span class="badge ${badgeImpactClass}">${imp}</span>` +
-                        `<span class="tree-count">${uniqueAppsInImp.size}</span>`;
+                        `<span class="tree-app-meta">` +
+                            `<span class="tree-count">${uniqueAppsInImp.size}</span>` +
+                        `</span>`;
 
                     const impChildren = document.createElement('div');
                     impChildren.className = 'tree-children' + (isImpExpanded ? '' : ' collapsed');
@@ -848,14 +961,25 @@
                             const dimNode = document.createElement('div');
                             dimNode.className = 'tree-node';
 
-                            const appsInDim = tree[cat][imp][kind][dim];
+                            const appsWithStats = tree[cat][imp][kind][dim]
+                                .map(app => {
+                                    const stats = getAppEntriesAndScoreInScope(app, imp, kind, dim, cutoffTime);
+                                    return { app, displayName: getDisplayAppName(app), ...stats };
+                                })
+                                .sort((a, b) => {
+                                    if (b.entryCount !== a.entryCount) return b.entryCount - a.entryCount;
+                                    const scoreA = a.score !== null ? a.score : -Infinity;
+                                    const scoreB = b.score !== null ? b.score : -Infinity;
+                                    if (scoreB !== scoreA) return scoreB - scoreA;
+                                    return a.displayName.localeCompare(b.displayName);
+                                });
 
                             const dimRow = document.createElement('div');
                             dimRow.className = 'tree-row';
                             dimRow.innerHTML =
                                 `<span class="tree-toggle">${isDimExpanded ? '▼' : '▶'}</span>` +
                                 `<span class="tree-dim-label">${dim}</span>` +
-                                `<span class="tree-count">${appsInDim.length}</span>`;
+                                `<span class="tree-count">${appsWithStats.length}</span>`;
 
                             const dimChildren = document.createElement('div');
                             dimChildren.className = 'tree-children' + (isDimExpanded ? '' : ' collapsed');
@@ -866,10 +990,14 @@
                                 renderAppTreeView();
                             };
 
-                            appsInDim.forEach(app => {
+                            appsWithStats.forEach(({ app, displayName, entryCount }) => {
                                 const appRow = document.createElement('div');
                                 appRow.className = 'tree-row' + (currentFilter === app ? ' selected-app' : '');
-                                appRow.innerHTML = `<span style="opacity:0.6;">•</span><span>${app}</span>`;
+                                appRow.title = app;
+                                appRow.innerHTML =
+                                    `<span style="opacity:0.6;">•</span>` +
+                                    `<span>${displayName}</span>` +
+                                    `<span class="tree-count">${entryCount}</span>`;
                                 appRow.onclick = (e) => {
                                     e.stopPropagation();
                                     if (inputEl) inputEl.value = app;
@@ -1348,7 +1476,7 @@
             }
 
             const allowedApps = getAppsInCurrentKindAndDimension();
-            if (currentFilter && allowedApps.length > 0 && !allowedApps.some(app => matchesFilter(app, currentFilter))) {
+            if (currentFilter && allowedApps.length > 0 && !allowedApps.some(app => matchesApplicationQuery(app, currentFilter))) {
                 currentFilter = '';
                 lastAppliedAppFilter = '';
                 lastLoadedHistorySignature = '';
@@ -1905,7 +2033,7 @@
             const stage12Apps = getAppsInCurrentKindAndDimension();
             const cutoffTime = getVerdictWindowCutoff(stage12Apps);
             return stage12Apps.filter(app => {
-                if (!matchesFilter(app, currentFilter)) return false;
+                if (!matchesApplicationQuery(app, currentFilter)) return false;
                 if (!appMatchesVerdictFilters(app, cutoffTime)) return false;
                 return true;
             });
@@ -2604,11 +2732,14 @@
                                     return true;
                                 },
                                 itemSort: function(a, b) {
-                                    const boundaryOrder = { 'Upper': -3, 'Median': -2, 'Lower': -1 };
-                                    const aRank = boundaryOrder[a.dataset.label] ?? 0;
-                                    const bRank = boundaryOrder[b.dataset.label] ?? 0;
-                                    if (aRank !== bRank) return aRank - bRank;
-                                    return (b.parsed.y || 0) - (a.parsed.y || 0);
+                                    const valA = (a.parsed && a.parsed.y !== null && a.parsed.y !== undefined && Number.isFinite(Number(a.parsed.y)))
+                                        ? Number(a.parsed.y)
+                                        : -Infinity;
+                                    const valB = (b.parsed && b.parsed.y !== null && b.parsed.y !== undefined && Number.isFinite(Number(b.parsed.y)))
+                                        ? Number(b.parsed.y)
+                                        : -Infinity;
+                                    if (valB !== valA) return valB - valA;
+                                    return String(a.dataset.label || '').localeCompare(String(b.dataset.label || ''));
                                 },
                                 callbacks: {
                                     title: function(context) {
@@ -2623,26 +2754,56 @@
                                         return ' ' + labelName + ': ' + Number(val).toFixed(2);
                                     },
                                     afterBody: function(context) {
-                                        const chartInstance = context && context.length > 0 ? context[0].chart : null;
-                                        const dataIndex = context && context.length > 0 ? context[0].dataIndex : null;
-                                        const presentLabels = new Set((context || []).map(item => item.dataset && item.dataset.label));
-                                        const boundaries = ['Upper', 'Lower', 'Median'];
-                                        const lines = [];
+                                        if (!context || context.length === 0) return [];
+                                        const chartInstance = context[0].chart;
+                                        const dataIndex = context[0].dataIndex;
+                                        if (!chartInstance || dataIndex === null || dataIndex === undefined) return [];
 
-                                        boundaries.forEach(bName => {
-                                            if (!presentLabels.has(bName)) {
-                                                let fallbackVal = null;
-                                                if (chartInstance && dataIndex !== null && dataIndex !== undefined) {
-                                                    const ds = chartInstance.data.datasets.find(d => d.label === bName);
-                                                    if (ds && Array.isArray(ds.data)) {
-                                                        fallbackVal = ds.data[dataIndex];
-                                                    }
+                                        const metricKey = chartInstance.canvas.id.replace('chart_', '');
+                                        const periodSec = syncPeriodIntervalState();
+                                        const tLabel = chartInstance.data.labels[dataIndex];
+                                        const presentLabels = new Set(
+                                            context.map(item => item.dataset && item.dataset.label).filter(Boolean)
+                                        );
+
+                                        const extraEntries = [];
+
+                                        // Include all matching entities (ignoring Top N cap)
+                                        if (isAppFilterProvided()) {
+                                            const allEntities = isHostMetric(metricKey)
+                                                ? getMatchingHosts()
+                                                : getMatchingApps();
+                                            const cacheObj = isHostMetric(metricKey)
+                                                ? hostCache
+                                                : applicationCache;
+                                        }
+
+                                        // Include Upper, Lower, Median if not already in context
+                                        ['Upper', 'Lower', 'Median'].forEach(bName => {
+                                            if (presentLabels.has(bName)) return;
+                                            let fallbackVal = null;
+                                            const ds = chartInstance.data.datasets.find(d => d.label === bName);
+                                            if (ds && Array.isArray(ds.data)) {
+                                                const rawVal = ds.data[dataIndex];
+                                                if (rawVal !== null && rawVal !== undefined && Number.isFinite(Number(rawVal))) {
+                                                    fallbackVal = Number(rawVal);
                                                 }
-                                                lines.push(' ' + bName + ': ' + formatBoundaryValue(fallbackVal));
                                             }
+                                            extraEntries.push({
+                                                label: bName,
+                                                val: fallbackVal,
+                                                text: fallbackVal !== null ? fallbackVal.toFixed(2) : 'N/A'
+                                            });
                                         });
 
-                                        return lines;
+                                        extraEntries.sort((a, b) => {
+                                            const valA = a.val !== null ? a.val : -Infinity;
+                                            const valB = b.val !== null ? b.val : -Infinity;
+                                            if (valB !== valA) return valB - valA;
+                                            return a.label.localeCompare(b.label);
+                                        });
+
+                                        return extraEntries.map(entry => ' ' + entry.label + ': ' + entry.text);
                                     }
                                 }
                             },
@@ -2842,7 +3003,7 @@
                 return;
             }
 
-            const matchedApps = getAppsInCurrentKindAndDimension().filter(app => matchesFilter(app, currentFilter));
+            const matchedApps = getAppsInCurrentKindAndDimension().filter(app => matchesApplicationQuery(app, currentFilter));
             updateVerdictFilterOptions(matchedApps);
 
             const allVerdicts = [];
@@ -2878,7 +3039,7 @@
                 else if (vv.impact === 'average') badgeImpactClass = 'text-yellow';
 
                 let badgeCategoryClass = 'badge-green';
-                if (vv.category === 'failure') badgeCategoryClass = 'badge-red';
+                if (vv.category === 'degraded') badgeCategoryClass = 'badge-red';
                 else if (vv.category === 'operational') badgeCategoryClass = 'badge-yellow';
 
                 const largeHint = '• Application: ' + v.app + '\n' +
@@ -3107,7 +3268,7 @@
                 if (model) {
                     const state = model.state;
                     if (state === 'Idle') {
-                        ms.innerText = model.detected.toString() + ' / ' + model.trained.toString();
+                        ms.innerText = model.anomalies.toString() + ' / ' + model.engines.toString();
                     } else if (state === 'Training') {
                         ms.innerText = 'Training...';
                     } else if (state === 'Detecting') {

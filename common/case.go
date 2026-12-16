@@ -32,7 +32,7 @@ const (
 	CaseCategoryUnknown = iota
 	CaseCategoryHealthy
 	CaseCategoryOperational
-	CaseCategoryFailure
+	CaseCategoryDegraded
 )
 
 type Case interface {
@@ -150,5 +150,5 @@ func init() {
 	categories[CaseCategoryUnknown] = "unknown"
 	categories[CaseCategoryHealthy] = "healthy"
 	categories[CaseCategoryOperational] = "operational"
-	categories[CaseCategoryFailure] = "failure"
+	categories[CaseCategoryDegraded] = "degraded"
 }

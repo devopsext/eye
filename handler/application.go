@@ -45,11 +45,11 @@ type HttpApplicationHandlerDataVerdict struct {
 }
 
 type HttpApplicationHandlerDataModel struct {
-	Name     string `json:"name"`
-	State    string `json:"state"`
-	Count    int    `json:"count"`
-	Trained  int    `json:"trained"`
-	Detected int    `json:"detected"`
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	Count     int    `json:"count"`
+	Engines   int    `json:"engines"`
+	Anomalies int    `json:"anomalies"`
 }
 
 type HttpApplicationHandlerData struct {
@@ -145,6 +145,11 @@ func (h *HttpApplicationHandler) updateWsClients() {
 
 func (h *HttpApplicationHandler) Start() {
 	go h.updateWsClients()
+}
+
+func (h *HttpApplicationHandler) Anomaly(anomaly common.ModelAnomaly) {
+
+	h.logger.Debug(anomaly)
 }
 
 func (h *HttpApplicationHandler) updateHistory(data *HttpApplicationHandlerData) {
@@ -326,21 +331,21 @@ func (h *HttpApplicationHandler) State(model common.Model, state common.ModelSta
 		return
 	}
 
-	trained := 0
-	detected := 0
+	engines := 0
+	anomalies := 0
 
 	status := model.Status()
 	if status != nil {
-		trained = status.Trained
-		detected = status.Detected
+		engines = status.Engines
+		anomalies = status.Anomalies
 	}
 
 	h.datachannel <- HttpApplicationHandlerData{
 		Model: &HttpApplicationHandlerDataModel{
-			Name:     model.Name(),
-			State:    common.ModelStateToString(state),
-			Trained:  trained,
-			Detected: detected,
+			Name:      model.Name(),
+			State:     common.ModelStateToString(state),
+			Engines:   engines,
+			Anomalies: anomalies,
 		},
 	}
 }
