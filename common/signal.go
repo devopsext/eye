@@ -389,6 +389,26 @@ func (as *Attributes) FindSaturationKind(hash Hash) SaturationKind {
 	return kind
 }
 
+func (as *Attributes) FindBackend(hash Hash) string {
+
+	backend := ""
+	lbs := as.Find(hash)
+	if lbs != nil {
+		backend = lbs[ApplicationSignalBackend]
+	}
+	return backend
+}
+
+func (as *Attributes) FindFrontend(hash Hash) string {
+
+	frontend := ""
+	lbs := as.Find(hash)
+	if lbs != nil {
+		frontend = lbs[ApplicationSignalFrontend]
+	}
+	return frontend
+}
+
 func NewAttributes() *Attributes {
 	return &Attributes{
 		items: xsync.NewMap[Hash, Labels](),
@@ -529,7 +549,7 @@ func NewNames() *Names {
 
 // IncomingTraffic
 
-func (it *IncomingTraffic) Frontends(kinds []TrafficKind) []Hash {
+func (it *IncomingTraffic) Incomings(kinds []TrafficKind) []Hash {
 
 	hashes := []Hash{}
 
@@ -598,7 +618,7 @@ func (it *IncomingTraffic) AddOrUpdate(value float64, attribute Hash, kind Traff
 
 // IncomingErrors
 
-func (ie *IncomingErrors) Frontends() []Hash {
+func (ie *IncomingErrors) Incomings() []Hash {
 	return slices.Collect(maps.Keys(ie.items))
 }
 
@@ -637,7 +657,7 @@ func (ie *IncomingErrors) AddOrUpdate(value float64, attribute Hash) {
 
 // IncomingLatency
 
-func (il *IncomingLatency) Frontends() []Hash {
+func (il *IncomingLatency) Incomings() []Hash {
 	return slices.Collect(maps.Keys(il.items))
 }
 
@@ -676,7 +696,7 @@ func (il *IncomingLatency) AddOrUpdate(value float64, attribute Hash) {
 
 // OutgoingTraffic
 
-func (ot *OutgoingTraffic) Backends(kinds []TrafficKind) []Hash {
+func (ot *OutgoingTraffic) Outgoings(kinds []TrafficKind) []Hash {
 
 	hashes := []Hash{}
 
@@ -745,7 +765,7 @@ func (ot *OutgoingTraffic) AddOrUpdate(value float64, attribute Hash, kind Traff
 
 // OutgoingErrors
 
-func (oe *OutgoingErrors) Backends() []Hash {
+func (oe *OutgoingErrors) Outgoings() []Hash {
 	return slices.Collect(maps.Keys(oe.items))
 }
 
@@ -784,7 +804,7 @@ func (oe *OutgoingErrors) AddOrUpdate(value float64, attribute Hash) {
 
 // OutgoingLatency
 
-func (ol *OutgoingLatency) Backends() []Hash {
+func (ol *OutgoingLatency) Outgoings() []Hash {
 	return slices.Collect(maps.Keys(ol.items))
 }
 
@@ -1306,13 +1326,13 @@ func NewHostSignal(hash Hash) *HostSignal {
 
 // ApplicationHostSignals
 
-func (ahs *ApplicationHostSignals) Frontends() []Hash {
+func (ahs *ApplicationHostSignals) Incomings() []Hash {
 
 	hashes := []Hash{}
 
-	traffic := ahs.IncomingTraffic.Frontends(AllTrafficKinds)
-	errors := ahs.IncomingErrors.Frontends()
-	latency := ahs.IncomingLatency.Frontends()
+	traffic := ahs.IncomingTraffic.Incomings(AllTrafficKinds)
+	errors := ahs.IncomingErrors.Incomings()
+	latency := ahs.IncomingLatency.Incomings()
 
 	hashes = append(hashes, traffic...)
 	hashes = append(hashes, errors...)
@@ -1321,13 +1341,13 @@ func (ahs *ApplicationHostSignals) Frontends() []Hash {
 	return Unique(hashes)
 }
 
-func (ahs *ApplicationHostSignals) Backends() []Hash {
+func (ahs *ApplicationHostSignals) Outgoings() []Hash {
 
 	hashes := []Hash{}
 
-	traffic := ahs.OutgoingTraffic.Backends(AllTrafficKinds)
-	errors := ahs.OutgoingErrors.Backends()
-	latency := ahs.OutgoingLatency.Backends()
+	traffic := ahs.OutgoingTraffic.Outgoings(AllTrafficKinds)
+	errors := ahs.OutgoingErrors.Outgoings()
+	latency := ahs.OutgoingLatency.Outgoings()
 
 	hashes = append(hashes, traffic...)
 	hashes = append(hashes, errors...)
@@ -1386,7 +1406,7 @@ func (as *ApplicationSignal) ContainsAny(hashes []Hash) bool {
 	return false
 }
 
-func (as *ApplicationSignal) Frontends() []Hash {
+func (as *ApplicationSignal) Incomings() []Hash {
 
 	as.mu.Lock()
 	defer as.mu.Unlock()
@@ -1398,25 +1418,29 @@ func (as *ApplicationSignal) Frontends() []Hash {
 			continue
 		}
 
-		backs := ahs.Frontends()
+		backs := ahs.Incomings()
 		hashes = append(hashes, backs...)
 	}
 	return Unique(hashes)
 }
 
-func (as *ApplicationSignal) Backends() []Hash {
+func (as *ApplicationSignal) Outgoings(hosts []Hash) []Hash {
 
 	as.mu.Lock()
 	defer as.mu.Unlock()
 
 	hashes := []Hash{}
-	for _, ahs := range as.hostSignals {
+	for hash, ahs := range as.hostSignals {
 
 		if ahs == nil {
 			continue
 		}
 
-		backs := ahs.Backends()
+		if len(hosts) > 0 && !slices.Contains(hosts, hash) {
+			continue
+		}
+
+		backs := ahs.Outgoings()
 		hashes = append(hashes, backs...)
 	}
 	return Unique(hashes)
@@ -1837,11 +1861,11 @@ func (ms *Measurements) unsafeDependencies(stamp Stamp, parents []Hash, exclude 
 		if as != nil {
 
 			h = as.Hash()
-			backends := as.Backends()
-			if len(backends) > 0 {
+			Outgoings := as.Outgoings([]Hash{})
+			if len(Outgoings) > 0 {
 
 				newparents := []Hash{}
-				for _, b := range backends {
+				for _, b := range Outgoings {
 					if slices.Contains(exclude, b) {
 						continue
 					}

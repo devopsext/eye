@@ -70,6 +70,7 @@
             --splitter-hover: #f92672;
         }
 
+        html { height: 100%; overflow: hidden; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: var(--bg-color); color: var(--text-color); margin: 0; padding: 15px; box-sizing: border-box; transition: background 0.3s, color 0.3s; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
         * { box-sizing: border-box; }
         .controls { background: var(--panel-bg); padding: 10px 15px; border-radius: 8px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px solid var(--border-color); flex-shrink: 0; }
@@ -216,11 +217,11 @@
             opacity: 0.7;
         }
 
-        .grid { display: grid; grid-template-columns: minmax(0, 1fr) 8px 540px; gap: 0; align-items: stretch; flex: 1; min-height: 0; transition: grid-template-columns 0.2s ease; }
+        .grid { display: grid; grid-template-columns: minmax(0, 1fr) 8px 540px; grid-template-rows: minmax(0, 1fr); overflow: hidden; gap: 0; align-items: stretch; flex: 1; min-height: 0; transition: grid-template-columns 0.2s ease; }
         .grid.panel-collapsed { grid-template-columns: minmax(0, 1fr) 0px 0px !important; }
         .grid.panel-collapsed .splitter, .grid.panel-collapsed .verdict-card { display: none !important; }
 
-        .charts-wrapper { overflow-y: auto; height: 100%; position: relative; background: rgba(0, 0, 0, 0.15); border-radius: 8px; border: 1px dashed var(--border-color); padding: 15px; }
+        .charts-wrapper { overflow-y: auto; overflow-anchor: none; height: 100%; min-height: 0; position: relative; background: rgba(0, 0, 0, 0.15); border-radius: 8px; border: 1px dashed var(--border-color); padding: 15px; }
         .charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(500px, 1fr)); gap: 15px; }
 
         .card { background: var(--panel-bg); border-radius: 8px; padding: 10px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); min-width: 500px; min-height: 280px; border: 1px solid var(--border-color); display: flex; flex-direction: column; resize: both; overflow: auto; }
@@ -274,7 +275,7 @@
         .verdict-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
         .verdict-header h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-color); }
         .verdict-filters { display: flex; gap: 6px; align-items: center; }
-        .table-container { flex: 1; overflow-y: auto; width: 100%; margin-top: 5px; min-height: 0; }
+        .table-container { flex: 1; overflow-y: auto; overflow-anchor: none; width: 100%; margin-top: 5px; min-height: 0; }
         table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
         th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border-color); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         th { color: #94a3b8; cursor: default; }
@@ -814,6 +815,7 @@
                 });
             });
 
+            const prevDropdownScrollTop = dropdown.scrollTop;
             dropdown.innerHTML = '';
 
             const header = document.createElement('div');
@@ -1026,6 +1028,8 @@
                 catNode.appendChild(catChildren);
                 dropdown.appendChild(catNode);
             });
+
+            dropdown.scrollTop = prevDropdownScrollTop;
         }
 
         function getSelectedPeriodSec() {
@@ -2624,17 +2628,7 @@
             return Number(val).toFixed(2);
         }
 
-        function initCharts() {
-            for (const key in charts) {
-                if (charts[key]) {
-                    charts[key].destroy();
-                }
-            }
-            Object.keys(charts).forEach(k => delete charts[k]);
-
-            const container = document.getElementById('chartsContainer');
-            container.innerHTML = '';
-
+        function getChartKeysToRender() {
             const showHostCharts = hasHostDataForMatchingApps();
             if (maximizedChartKey && isHostMetric(maximizedChartKey) && !showHostCharts) {
                 maximizedChartKey = null;
@@ -2646,7 +2640,45 @@
                 return true;
             });
 
-            const keysToRender = maximizedChartKey ? [maximizedChartKey] : visibleMetrics;
+            return maximizedChartKey ? [maximizedChartKey] : visibleMetrics;
+        }
+
+        function syncOrRedrawCharts() {
+            const keysToRender = getChartKeysToRender();
+            const currentKeys = Object.keys(charts);
+
+            const sameCards =
+                keysToRender.length === currentKeys.length &&
+                keysToRender.every((k, idx) => currentKeys[idx] === k) &&
+                keysToRender.every(k => {
+                    const card = document.getElementById('card_' + k);
+                    return Boolean(card) && card.classList.contains('maximized') === (maximizedChartKey === k);
+                });
+
+            if (!sameCards) {
+                initCharts();
+            } else {
+                keysToRender.forEach(key => redrawChart(key));
+                updateChartSpinners();
+            }
+        }
+
+        function initCharts() {
+            const wrapper = document.getElementById('chartsWrapper');
+            const prevScrollTop = wrapper ? wrapper.scrollTop : 0;
+            const prevScrollLeft = wrapper ? wrapper.scrollLeft : 0;
+
+            for (const key in charts) {
+                if (charts[key]) {
+                    charts[key].destroy();
+                }
+            }
+            Object.keys(charts).forEach(k => delete charts[k]);
+
+            const container = document.getElementById('chartsContainer');
+            container.innerHTML = '';
+
+            const keysToRender = getChartKeysToRender();
             if (maximizedChartKey) {
                 container.style.gridTemplateColumns = '1fr';
             } else {
@@ -2832,6 +2864,11 @@
                 redrawChart(key);
             });
             updateChartSpinners();
+
+            if (wrapper) {
+                wrapper.scrollTop = prevScrollTop;
+                wrapper.scrollLeft = prevScrollLeft;
+            }
         }
 
         function resetZoomAll() {
@@ -2937,7 +2974,7 @@
             matchingApps.forEach(app => ensureAppCache(app));
 
             rebuildVerdictTable();
-            initCharts();
+            syncOrRedrawCharts();
         }
 
         function updateVerdictFilterOptions(appsForOptions) {
@@ -2993,6 +3030,8 @@
 
         function rebuildVerdictTable() {
             const tbody = document.getElementById('verdictTableBody');
+            const tableContainer = tbody ? tbody.closest('.table-container') : null;
+            const prevTableScrollTop = tableContainer ? tableContainer.scrollTop : 0;
             tbody.innerHTML = "";
 
             if (!isAppFilterProvided()) {
@@ -3075,6 +3114,10 @@
                 selectedVerdictRecord = null;
                 selectedTimeLabel = null;
                 renderVerdictDetails(null);
+            }
+
+            if (tableContainer) {
+                tableContainer.scrollTop = prevTableScrollTop;
             }
         }
 

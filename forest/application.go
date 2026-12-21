@@ -84,6 +84,7 @@ type ApplicationFrame struct {
 	kind      string
 	dimension string
 	hosts     []common.Hash
+	outgoings []common.Hash
 	//
 	stamp common.Stamp
 	begin common.Stamp
@@ -961,6 +962,10 @@ func (af *ApplicationFrame) Hosts() []common.Hash {
 	return af.hosts
 }
 
+func (af *ApplicationFrame) Outgoings() []common.Hash {
+	return af.outgoings
+}
+
 func (af *ApplicationFrame) Hash() common.Hash {
 	return af.hash
 }
@@ -986,6 +991,7 @@ func NewApplicationFrame(name string, stamp common.Stamp, signal *common.Applica
 		kind:      kind,
 		dimension: dimension,
 		hosts:     hosts,
+		outgoings: signal.Outgoings(hosts),
 		//
 		stamp: stamp,
 		begin: stamp,
@@ -2254,11 +2260,16 @@ func (ae *ApplicationEngine) Consolidate(frames []*ApplicationFrame) *Applicatio
 	// consolidate hosts
 	hosts := []common.Hash{}
 	for _, f := range frames {
-		for _, h := range f.hosts {
-			hosts = append(hosts, h)
-		}
+		hosts = append(hosts, f.hosts...)
 	}
 	frame.hosts = common.Unique(hosts)
+
+	// consolidate outgoings
+	outgoings := []common.Hash{}
+	for _, f := range frames {
+		outgoings = append(outgoings, f.outgoings...)
+	}
+	frame.outgoings = common.Unique(outgoings)
 
 	frame.stamp = begin
 	frame.begin = begin
