@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -69,7 +68,7 @@ type ForestModelApplicationFrame struct {
 	verdict  *forest.ApplicationCaseVerdict
 }
 
-type ForestModelDetection struct {
+/*type ForestModelDetection struct {
 	hash  common.Hash
 	frame common.ModelFrame
 	begin common.Stamp
@@ -80,7 +79,7 @@ type ForestModelDetection struct {
 type ForestModelDetections struct {
 	mu    sync.Mutex
 	items *ttlcache.Cache[common.Hash, *ForestModelDetection]
-}
+}*/
 
 type ForestModelEngine interface {
 	Name() string
@@ -96,8 +95,8 @@ type ForestModel struct {
 	appCases  *forest.ApplicationCases
 	hostCases *forest.HostCases
 
-	engines    *ttlcache.Cache[common.Hash, ForestModelEngine]
-	detections *ForestModelDetections
+	engines *ttlcache.Cache[common.Hash, ForestModelEngine]
+	//detections *ForestModelDetections
 	categories []common.CaseCategory
 	impacts    []common.CaseImpact
 	minScore   int
@@ -335,6 +334,7 @@ func (hf *ForestModelHostFrame) Memory() common.ModelDataPoint {
 
 // ForestModelDetection
 
+/*
 func (fd *ForestModelDetection) Begin() common.Stamp {
 	return fd.begin
 }
@@ -395,16 +395,16 @@ func NewForestModelDetection(hash common.Hash, frame common.ModelFrame, min, max
 		deps:  deps,
 	}
 }
-
+*/
 // ForestModelDetections
-
+/*
 func (fd *ForestModelDetections) anomalies() []common.ModelAnomaly {
 
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
 
 	r := []common.ModelAnomaly{}
-	/*fd.items.Range(func(item *ttlcache.Item[common.Hash, *ForestModelDetection]) bool {
+	fd.items.Range(func(item *ttlcache.Item[common.Hash, *ForestModelDetection]) bool {
 
 		d := item.Value()
 		if d == nil {
@@ -421,7 +421,7 @@ func (fd *ForestModelDetections) anomalies() []common.ModelAnomaly {
 
 		r = append(r, d)
 		return true
-	})*/
+	})
 	return r
 }
 
@@ -525,6 +525,7 @@ func NewForestModelDetections(ttl time.Duration) *ForestModelDetections {
 	)
 	return fd
 }
+*/
 
 // ForestModel
 
@@ -885,193 +886,6 @@ func (fm *ForestModel) Train(data common.DataSourceData) ([]common.Hash, error) 
 	return hs, nil
 }
 
-func (fm *ForestModel) findDependecies(measurements *common.Measurements,
-	found map[common.Hash]*common.Dependencies,
-	hashes []common.Hash, stamps []common.Stamp) *common.Dependencies {
-
-	if len(hashes) == 0 {
-		return nil
-	}
-
-	r := common.NewDependencies()
-
-	required := []common.Hash{}
-	rest := make(map[common.Hash]*common.Dependencies)
-
-	// find out which are already exists
-	for _, h := range hashes {
-		ds, ok := found[h]
-		if ok {
-			rest[h] = ds
-			continue
-		}
-		required = append(required, h)
-	}
-
-	// find only required dependecies
-	if len(required) > 0 {
-		for _, stamp := range stamps {
-
-			deps := measurements.Dependencies(stamp, required)
-			if deps == nil {
-				continue
-			}
-
-			for h, ds := range deps.Items() {
-				found[h] = ds
-				r.AddOrUpdate(h, ds)
-			}
-		}
-	}
-
-	// add the rest
-	for h, ds := range rest {
-		r.AddOrUpdate(h, ds)
-	}
-
-	return r
-}
-
-func (fm *ForestModel) findSimilar(measurements *common.Measurements, hash common.Hash, stamp common.Stamp) []common.Hash {
-
-	r := []common.Hash{}
-	hashes := []common.Hash{}
-
-	// find signal for hash
-	signal := measurements.FindSignal(stamp, hash)
-	if utils.IsEmpty(signal) {
-		return r
-	}
-
-	// gather all similar hashes, apps mostly
-	as := signal.AsApplicationSignal()
-	if as != nil {
-		if as.Hash() > 0 {
-			hashes = append(hashes, as.Hash())
-		}
-	}
-
-	hs := signal.AsHostSignal()
-	if hs != nil {
-		if hs.Hash() > 0 {
-			hashes = append(hashes, hs.Hash())
-		}
-	}
-
-	if len(hashes) == 0 {
-		return r
-	}
-
-	// find similar signals based on similar hashes
-	signals := measurements.FindSignals(stamp, hashes)
-
-	for _, signal := range signals {
-		r = append(r, signal.Hash())
-	}
-	return r
-}
-
-func (fm *ForestModel) findSimilars(measurements *common.Measurements, found []*ForestModelDetection, hash common.Hash, stamps []common.Stamp) []common.Hash {
-
-	r := []common.Hash{}
-
-	for _, stamp := range stamps {
-
-		similars := fm.findSimilar(measurements, hash, stamp)
-		for _, h := range similars {
-
-			if slices.Contains(r, h) {
-				continue
-			}
-
-			// check if it's in found
-			exists := false
-			for _, f := range found {
-				if f == nil {
-					continue
-				}
-				if f.hash == h {
-					exists = true
-					break
-				}
-			}
-
-			// skip if it's not in found
-			if !exists {
-				continue
-			}
-
-			r = append(r, h)
-		}
-	}
-	return r
-}
-
-func (fm *ForestModel) setOneDetections(d *ForestModelDetection) {
-	fm.detections.AddOrUpdate(d.hash, d.frame, d.begin, d.end, nil)
-}
-
-func (fm *ForestModel) setMassDetections(eligible, found []*ForestModelDetection) {
-
-	hash := common.Hash(0)
-	minStamp := common.Stamp(math.MaxUint64)
-	maxStamp := common.Stamp(0)
-	deps := common.NewDependencies()
-
-	var first *ForestModelDetection
-
-	for _, d := range eligible {
-
-		h := d.hash
-		mi := d.Begin()
-		ma := d.End()
-
-		if mi < minStamp {
-			first = d
-			hash = h
-			minStamp = mi
-		}
-		if ma > maxStamp {
-			maxStamp = ma
-		}
-	}
-
-	if hash == 0 || first == nil {
-		return
-	}
-
-	for _, d := range found {
-
-		if d.hash == first.hash {
-			continue
-		}
-		deps.AddOrUpdate(d.hash, nil)
-	}
-	fm.detections.AddOrUpdate(hash, first.frame, minStamp, maxStamp, deps)
-}
-
-/*
-func (fm *ForestModel) setManyDetections(eligible, found []*ForestModelDetection, data common.DataSourceData) {
-
-	measurements := data.Measurements()
-	temp := make(map[common.Hash]*common.Dependencies)
-
-	for _, d := range eligible {
-
-		hash := d.hash
-		min := d.begin
-		max := d.end
-
-		similars := fm.findSimilars(measurements, found, hash, []common.Stamp{min, max})
-		deps := fm.findDependecies(measurements, temp, similars, []common.Stamp{min, max})
-
-		n, exists := fm.detections.AddOrUpdate(hash, min, max, deps)
-		if !exists && n != nil {
-			n.verdict = d.verdict
-		}
-	}
-}*/
-
 func (fm *ForestModel) hostDetect(ident string, hash common.Hash, frames forest.HostFrames) (*ForestModelHostFrame, error) {
 
 	var engine *forest.HostEngine
@@ -1252,25 +1066,25 @@ type ForestModelDegradationScopeHost struct {
 }
 
 type ForestModelDegradationScopeApplication struct {
-	Name         string
-	Verdict      *forest.ApplicationCaseVerdict
-	Hosts        map[string]*ForestModelDegradationScopeHost
-	Dependencies map[string]*ForestModelDegradationScopeApplication
+	Name     string
+	Verdict  *forest.ApplicationCaseVerdict
+	Hosts    map[string]*ForestModelDegradationScopeHost
+	Backends []string
 }
 
 type ForestModelDegradationScopeIdent struct {
 	Kind         string
 	Dimension    string
 	Applications map[string]*ForestModelDegradationScopeApplication
-	Hosts        map[string]*ForestModelDegradationScopeHost
 }
 
 type ForestModelDegradationScope struct {
-	Mass         bool
-	Found        int
-	Total        int
-	Ident        *ForestModelDegradationScopeIdent
-	Similarities []*ForestModelDegradationScopeIdent
+	ID      int
+	Mass    bool
+	Found   int
+	Total   int
+	Ident   *ForestModelDegradationScopeIdent
+	Similar []*ForestModelDegradationScopeIdent
 }
 
 func (ds *ForestModelDegradationScope) Ratio() float64 {
@@ -1296,10 +1110,10 @@ func (fm *ForestModel) findScopeByDimension(kind, dimension string, scopes []*Fo
 		if (scope.Ident.Kind == kind) && (scope.Ident.Dimension == dimension) {
 			return scope
 		}
-		if len(scope.Similarities) == 0 {
+		if len(scope.Similar) == 0 {
 			continue
 		}
-		ident := fm.findScopeIdentByDimension(kind, dimension, scope.Similarities)
+		ident := fm.findScopeIdentByDimension(kind, dimension, scope.Similar)
 		if ident != nil {
 			return scope
 		}
@@ -1307,9 +1121,9 @@ func (fm *ForestModel) findScopeByDimension(kind, dimension string, scopes []*Fo
 	return nil
 }
 
-func (fm *ForestModel) setAppDegradationScopeByDimension(
-	parentScope *ForestModelDegradationScope, parentIdent *ForestModelDegradationScopeIdent, dims []string,
-	allFrames []*ForestModelApplicationFrame, frames []*ForestModelApplicationFrame) {
+func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
+	parentScope *ForestModelDegradationScope, parentIdent *ForestModelDegradationScopeIdent,
+	allFrames []*ForestModelApplicationFrame, degradationframes []*ForestModelApplicationFrame) {
 
 	getHosts := func(appFrame *ForestModelApplicationFrame) []string {
 		r := []string{}
@@ -1319,10 +1133,9 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 		return common.Unique(r)
 	}
 
-	getAppsAndHosts := func(appFrames []*ForestModelApplicationFrame, dependecies bool, allFrames []*ForestModelApplicationFrame) (map[string]*ForestModelDegradationScopeApplication, map[string]*ForestModelDegradationScopeHost) {
+	getApplications := func(appFrames []*ForestModelApplicationFrame) map[string]*ForestModelDegradationScopeApplication {
 
 		apps := make(map[string]*ForestModelDegradationScopeApplication)
-		hosts := make(map[string]*ForestModelDegradationScopeHost)
 
 		for _, appFrame := range appFrames {
 
@@ -1343,12 +1156,8 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 				}
 			}
 
-			if dependecies {
-				if app.Dependencies == nil {
-					app.Dependencies = make(map[string]*ForestModelDegradationScopeApplication)
-				}
-
-			}
+			app.Backends = append(app.Backends, appFrame.backends...)
+			app.Backends = common.Unique(app.Backends)
 
 			appHosts := app.Hosts
 			if appHosts == nil {
@@ -1361,7 +1170,7 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 				}
 
 				hostName := hostFrame.Name()
-				host, ok := hosts[hostName]
+				host, ok := appHosts[hostName]
 				if !ok {
 					host = &ForestModelDegradationScopeHost{
 						Name:    hostName,
@@ -1372,16 +1181,15 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 						host.Verdict = hostFrame.verdict
 					}
 				}
-				hosts[hostName] = host
 				appHosts[hostName] = host
 			}
 			app.Hosts = appHosts
 			apps[appName] = app
 		}
-		return apps, hosts
+		return apps
 	}
 
-	getRelatedFrames := func(appKeys, hostKeys []string, appFrames []*ForestModelApplicationFrame) []*ForestModelApplicationFrame {
+	getRelated := func(appKeys, hostKeys []string, appFrames []*ForestModelApplicationFrame) []*ForestModelApplicationFrame {
 
 		r := []*ForestModelApplicationFrame{}
 		for _, appFrame := range appFrames {
@@ -1407,18 +1215,27 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 		return r
 	}
 
-	parentIdent.Applications, parentIdent.Hosts = getAppsAndHosts(frames, parentScope.Mass, allFrames)
+	// find applications for the given dimension and kind
+	parentIdent.Applications = getApplications(degradationframes)
 	appKeys := slices.Collect(maps.Keys(parentIdent.Applications))
-	hostKeys := slices.Collect(maps.Keys(parentIdent.Hosts))
 
+	// find all related hosts for the given applications
+	hostKeys := []string{}
+	for _, app := range parentIdent.Applications {
+		for _, host := range app.Hosts {
+			hostKeys = append(hostKeys, host.Name)
+		}
+	}
+	hostKeys = common.Unique(hostKeys)
+
+	// find all related frames for the given applications and hosts
 	scopeDims := []string{}
-	identFrames := make(map[*ForestModelDegradationScopeIdent][]*ForestModelApplicationFrame)
-	relatedFrames := getRelatedFrames(appKeys, hostKeys, allFrames)
-
+	identMapFrames := make(map[*ForestModelDegradationScopeIdent][]*ForestModelApplicationFrame)
+	relatedFrames := getRelated(appKeys, hostKeys, allFrames)
 	for _, frame := range relatedFrames {
 
 		dim := frame.Dimension()
-		if slices.Contains(dims, dim) {
+		if slices.Contains(dimensions, dim) {
 			continue
 		}
 
@@ -1427,22 +1244,22 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 		}
 
 		kind := frame.Kind()
-		ident := fm.findScopeIdentByDimension(kind, dim, parentScope.Similarities)
+		ident := fm.findScopeIdentByDimension(kind, dim, parentScope.Similar)
 		if ident == nil {
 			ident = &ForestModelDegradationScopeIdent{
 				Kind:      kind,
 				Dimension: dim,
 			}
-			parentScope.Similarities = append(parentScope.Similarities, ident)
+			parentScope.Similar = append(parentScope.Similar, ident)
 			scopeDims = append(scopeDims, dim)
 		}
 
-		frames, ok := identFrames[ident]
+		frames, ok := identMapFrames[ident]
 		if !ok {
 			frames = []*ForestModelApplicationFrame{}
 		}
 		frames = append(frames, frame)
-		identFrames[ident] = frames
+		identMapFrames[ident] = frames
 	}
 
 	if len(scopeDims) == 0 {
@@ -1450,16 +1267,30 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(
 	}
 	scopeDims = append(scopeDims, parentIdent.Dimension)
 	scopeDims = common.Unique(scopeDims)
-	for ident, frames := range identFrames {
-		fm.setAppDegradationScopeByDimension(parentScope, ident, scopeDims, allFrames, frames)
+	for ident, identFrames := range identMapFrames {
+		fm.setAppDegradationScopeByDimension(scopeDims, parentScope, ident, allFrames, identFrames)
 	}
+}
+
+// kind => site/rack/server/host/application
+type ForestModelAnomalyRootCause struct {
+	Kind        string
+	Name        string
+	Description string
+}
+
+type ForestModelAnomaly struct {
+	ID        string
+	RootCause ForestModelAnomalyRootCause
+	Scopes    []*ForestModelDegradationScope
 }
 
 func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOnFrame) error {
 
-	names := data.Names()
+	dataNames := data.Names()
+	dataAttributes := data.Attributes()
 
-	hashes := fm.findHashes(data.Names(), fm.options.Filter)
+	hashes := fm.findHashes(dataNames, fm.options.Filter)
 	appFrames := make(map[string]map[string]map[common.Hash][]*forest.ApplicationFrame)
 	hostFrames := make(map[common.Hash]forest.HostFrames)
 
@@ -1480,7 +1311,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 
 		gr.Go(func() error {
 
-			name := names.FindByHash(hostHash)
+			name := dataNames.FindByHash(hostHash)
 
 			fm.logger.Debug("%s: Host detecting %s (%d)", fm.Name(), name, hostHash)
 
@@ -1517,9 +1348,9 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 
 				gr.Go(func() error {
 
-					name := names.FindByHash(appHash)
+					name := dataNames.FindByHash(appHash)
 					ident := fmt.Sprintf("%s/%s/%s", kind, dim, name)
-					identHash := names.AddOrUpdate(ident)
+					identHash := dataNames.AddOrUpdate(ident)
 
 					fm.logger.Debug("%s: App detecting %s (%d)", fm.Name(), ident, identHash)
 
@@ -1531,7 +1362,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 
 					when := time.Now()
 
-					appFrame, err := fm.appDetect(names, ident, identHash, frames, syncFrames)
+					appFrame, err := fm.appDetect(dataNames, ident, identHash, frames, syncFrames)
 					if err != nil {
 						errs <- err
 						return nil
@@ -1545,11 +1376,11 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 						}
 						hosts := appFrame.frame.Hosts()
 						if len(hosts) > 0 {
-							hostNames := names.FindByHashes(hosts)
+							hostNames := dataNames.FindByHashes(hosts)
 							hnames = fmt.Sprintf(" hosts %s ", hostNames)
 						}
 					}
-					fm.logger.Debug("%s: App detecting %s (%d)%s%sspent %s", fm.Name(), ident, identHash, hnames, time.Since(when))
+					fm.logger.Debug("%s: App detecting %s (%d)%sspent %s", fm.Name(), ident, identHash, hnames, time.Since(when))
 					return nil
 				})
 			}
@@ -1566,13 +1397,12 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 	err := errors.Join(arr...)
 
 	// define a function to get all application frames from syncFrames
-	getAppFrames := func(filter bool, hashes []common.Hash) []*ForestModelApplicationFrame {
+	getAppFrames := func(names []string) []*ForestModelApplicationFrame {
 		r := []*ForestModelApplicationFrame{}
 		syncFrames.Range(func(key, value any) bool {
 			appFrame, ok := value.(*ForestModelApplicationFrame)
 			if ok {
-
-				if filter && len(hashes) > 0 && !slices.Contains(hashes, appFrame.frame.Hash()) {
+				if len(names) > 0 && !slices.Contains(names, appFrame.Name()) {
 					return true
 				}
 				r = append(r, appFrame)
@@ -1581,11 +1411,11 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 		})
 		return r
 	}
-	// get all application frames from syncFrames
-	allAppFrames := getAppFrames(false, []common.Hash{})
 
-	attributes := data.Attributes()
-	// set backends for each application frame
+	// get all application frames from syncFrames
+	allAppFrames := getAppFrames([]string{})
+
+	// set backends app frames for each application frame
 	for _, appFrame := range allAppFrames {
 		outgoings := appFrame.frame.Outgoings()
 		if len(outgoings) == 0 {
@@ -1593,14 +1423,21 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 		}
 		backends := []string{}
 		for _, outgoing := range outgoings {
-			backend := attributes.FindBackend(outgoing)
-			backends = append(backends, backend)
+			name := dataAttributes.FindBackend(outgoing)
+			if utils.IsEmpty(name) {
+				continue
+			}
+			backends = append(backends, name)
 		}
-		appFrame.backends = common.Unique(backends)
+		backends = common.Unique(backends)
+		if len(backends) == 0 {
+			continue
+		}
+		appFrame.backends = backends
 	}
 
+	// set degradation scopes based on dimensions
 	scopes := []*ForestModelDegradationScope{}
-
 	for _, kind := range fm.options.Dimensions {
 
 		ds := fm.findAppDegradationsByKind(kind, allAppFrames)
@@ -1621,6 +1458,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 			}
 
 			scope = &ForestModelDegradationScope{
+				ID: len(scopes) + 1,
 				Ident: &ForestModelDegradationScopeIdent{
 					Kind:      kind,
 					Dimension: dim,
@@ -1629,7 +1467,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 				Total: d.Total,
 			}
 			scope.Mass = scope.Total > 1 && scope.Ratio() >= fm.options.DegradationMass
-			fm.setAppDegradationScopeByDimension(scope, scope.Ident, []string{dim}, allAppFrames, d.Frames)
+			fm.setAppDegradationScopeByDimension([]string{dim}, scope, scope.Ident, allAppFrames, d.Frames)
 			scopes = append(scopes, scope)
 		}
 	}
@@ -1639,77 +1477,46 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 		fm.logger.Debug("%s: Found %d degradation scopes", fm.Name(), lScopes)
 	}
 
+	//anomalies := []*ForestModelAnomaly{}
+
 	for _, scope := range scopes {
 		ident := scope.Ident
 		if scope.Mass {
-			fm.logger.Debug("%s: Mass degradation by %s/%s (%d/%d)", fm.Name(), ident.Kind, ident.Dimension, scope.Found, scope.Total)
+			fm.logger.Debug("%s: Mass #%d.0 %s/%s (%d/%d) similar=%d", fm.Name(), scope.ID, ident.Kind, ident.Dimension, scope.Found, scope.Total, len(scope.Similar))
+			// need to check the kind/dimension by extra model (site/rack/server) etc
+			/*anomaly := &ForestModelAnomaly{
+				ID: fmt.Sprintf("%s/%s", ident.Kind, ident.Dimension),
+				RootCause: ForestModelAnomalyRootCause{
+				}
+				Scopes: []*ForestModelDegradationScope{scope},
+			}
+			anomalies = append(anomalies, anomaly)*/
 		} else {
-			fm.logger.Debug("%s: Some degradation by %s/%s (%d/%d)", fm.Name(), ident.Kind, ident.Dimension, scope.Found, scope.Total)
+			fm.logger.Debug("%s: Some #%d.0 %s/%s (%d/%d) similar=%d", fm.Name(), scope.ID, ident.Kind, ident.Dimension, scope.Found, scope.Total, len(scope.Similar))
+			// finding the root cause system
+			// 1. check app hosts if there is any issue => then host is the root cause, if not then check app backends
+			// 2. check app backends if there is any issue => then backend is the root cause if there is no issue on it's hosts and no other backends
+			// grouping anomalies
+			// 3. check backends among all scopes, probably it's one anomaly assuming that the backend is shared, if not then it's probably a backend issue for this scope only
+			// 4. check hosts among all scopes, probably it's one anomaly assuming that the host is shared, if not then it's probably a host issue for this scope only
+			// 5. check applications among all scopes, probably it's one anomaly assuming that the application is affected
+			// ideally anomaly is the group of applications and their hosts, which are a possible root cause
+			cnt := 0
+			for _, appScope := range ident.Applications {
+				cnt++
+				category := common.CaseCategoryToString(appScope.Verdict.Category())
+				impact := common.CaseImpactToString(appScope.Verdict.Impact())
+				score := fmt.Sprintf("%d", appScope.Verdict.Score())
+				verdict := fmt.Sprintf("%s/%s/%s", category, impact, score)
+				if len(appScope.Backends) > 0 {
+					fm.logger.Debug("%s: Some #%d.%d application/%s (%s) => %s", fm.Name(), scope.ID, cnt, appScope.Name, verdict, appScope.Backends)
+				} else {
+					fm.logger.Debug("%s: Some #%d.%d application/%s (%s)", fm.Name(), scope.ID, cnt, appScope.Name, verdict)
+				}
+			}
 		}
 	}
 
-	/*
-
-		all := []*ForestModelDetection{}
-		eligible := []*ForestModelDetection{}
-
-		// find all & eligible detections
-		/*detectionFrames.Range(func(key, value any) bool {
-
-			hash := key.(common.Hash)
-			appFrame, ok := value.(*ForestModelApplicationFrame)
-			if ok {
-				detection := NewForestModelDetection(hash, appFrame, appFrame.begin(), appFrame.end(), nil)
-				all = append(all, detection)
-				if detection.eligible(fm.categories, fm.impacts, fm.minScore) {
-					eligible = append(eligible, detection)
-				}
-			}
-			return true
-		})*/
-	/*detectionFrames.Range(func(key, value any) bool {
-
-		hash := key.(common.Hash)
-		appFrame, ok := value.(*ForestModelApplicationFrame)
-		if ok {
-			detection := NewForestModelDetection(hash, appFrame, appFrame.begin(), appFrame.end(), nil)
-			all = append(all, detection)
-			if detection.eligible(fm.categories, fm.impacts, fm.minScore) {
-				eligible = append(eligible, detection)
-			}
-		}
-		return true
-	})*/
-	/*
-		l1 := len(eligible)
-		l2 := len(all)
-
-		// if not eligible => exit
-		if l1 == 0 {
-			return err
-		}
-
-		// if just one
-		if l1 == 1 {
-			fm.setOneDetections(eligible[0])
-			return err
-		}
-
-		// sort by score
-		slices.SortFunc(eligible, func(a *ForestModelDetection, b *ForestModelDetection) int {
-			return cmp.Compare(b.score(), a.score())
-		})
-
-		p := float64((l1 * 100) / l2)
-
-		// if mass triggered => only mass detection
-		if p >= fm.options.DetectMass {
-			fm.setMassDetections(eligible, all)
-			return err
-		}
-
-		// if not mass triggered => per hash detection
-		//fm.setManyDetections(eligible, all, data)*/
 	return err
 }
 
@@ -1739,7 +1546,7 @@ func (fm *ForestModel) Detect(data common.DataSourceData, onFrame common.ModelOn
 		return als, err
 	}
 
-	detected := fm.detections.Items()
+	/*detected := fm.detections.Items()
 	if len(detected) > 0 {
 
 		/*names := data.Names()
@@ -1760,16 +1567,17 @@ func (fm *ForestModel) Detect(data common.DataSourceData, onFrame common.ModelOn
 			}
 			begin := common.StampToTime(v.begin)
 			fm.logger.Debug("%s: Detected%s in %s%s (%d) at %s", name, what, n, deps, k, begin)
-		}*/
+		}
 	}
-	anomalies := fm.detections.anomalies()
-	anomalyLen := len(anomalies)
+	anomalies := fm.detections.anomalies()*/
+	//anomalyLen := len(anomalies)
+	anomalyLen := 0
 	fm.anomalies.Store(int64(anomalyLen))
 
 	engineLen := fm.engines.Len()
 
 	fm.logger.Info("%s: Detecting finished anomalies=%d engines=%d in %s", name, anomalyLen, engineLen, time.Since(when))
-	return anomalies, nil
+	return []common.ModelAnomaly{}, nil
 }
 
 func (fm *ForestModel) Status() *common.ModelStatus {
@@ -1804,7 +1612,7 @@ func NewForestModel(options ForestModelOptions, observability *common.Observabil
 		engines: ttlcache.New(
 			ttlcache.WithTTL[common.Hash, ForestModelEngine](common.DefaultTTL(options.EngineTTL, 1*time.Hour)),
 		),
-		detections: NewForestModelDetections(common.DefaultTTL(options.DetectTTL, 5*time.Minute)),
+		//detections: NewForestModelDetections(common.DefaultTTL(options.DetectTTL, 5*time.Minute)),
 		categories: categories,
 		impacts:    impacts,
 		issues:     issues,
