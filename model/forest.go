@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -106,11 +107,14 @@ type ForestModel struct {
 }
 
 const (
-	ForestModelTreesNumber      = 100
-	ForestModelSubsampleSize    = 256
-	ForestModelOutlierRatio     = 0.01
-	ForestModelDimensionAll     = "all"
-	ForestModelDimensionUnknown = "unknown"
+	ForestModelTreesNumber     = 100
+	ForestModelSubsampleSize   = 256
+	ForestModelOutlierRatio    = 0.01
+	ForestModelKindAll         = "all"
+	ForestModelKindUnknown     = "unknown"
+	ForestModelKindApplication = "application"
+	ForestModelKindHost        = "host"
+	ForestModelKindBackend     = "backend"
 )
 
 type ForestModelFileData struct {
@@ -638,7 +642,7 @@ func (fm *ForestModel) prepare(data common.DataSourceData, filter []common.Hash,
 
 			value, found := host.LabelValue(attributes, dimension)
 			if !found {
-				value = ForestModelDimensionUnknown
+				value = ForestModelKindUnknown
 			}
 
 			arr, ok := m[value]
@@ -658,7 +662,7 @@ func (fm *ForestModel) prepare(data common.DataSourceData, filter []common.Hash,
 		hashes := as.Hosts()
 
 		if len(fm.options.Dimensions) == 0 {
-			addAppFrame(name, hash, stamp, as, ForestModelDimensionAll, "", hashes)
+			addAppFrame(name, hash, stamp, as, ForestModelKindAll, "", hashes)
 			return
 		}
 
@@ -1060,38 +1064,118 @@ func (fm *ForestModel) findAppDegradationsByKind(kind string, allFrames []*Fores
 	return dims
 }
 
-type ForestModelDegradationScopeHost struct {
+type ForestModelDegradationHostScope struct {
 	Name    string
 	Verdict *forest.HostCaseVerdict
 }
 
-type ForestModelDegradationScopeApplication struct {
+type ForestModelDegradationHostScopes []*ForestModelDegradationHostScope
+
+type ForestModelDegradationApplicationScope struct {
 	Name     string
 	Verdict  *forest.ApplicationCaseVerdict
-	Hosts    map[string]*ForestModelDegradationScopeHost
+	Hosts    map[string]*ForestModelDegradationHostScope
 	Backends []string
 }
 
 type ForestModelDegradationScopeIdent struct {
 	Kind         string
 	Dimension    string
-	Applications map[string]*ForestModelDegradationScopeApplication
+	Applications map[string]*ForestModelDegradationApplicationScope
 }
 
+type ForestModelDegradationScopeIdents []*ForestModelDegradationScopeIdent
+
 type ForestModelDegradationScope struct {
-	ID      int
 	Mass    bool
 	Found   int
 	Total   int
 	Ident   *ForestModelDegradationScopeIdent
-	Similar []*ForestModelDegradationScopeIdent
+	Similar ForestModelDegradationScopeIdents
 }
+
+type ForestModelDegradationScopes []*ForestModelDegradationScope
 
 func (ds *ForestModelDegradationScope) Ratio() float64 {
 	if ds.Total == 0 {
 		return 0
 	}
 	return float64((ds.Found * 100) / ds.Total)
+}
+
+func (ds *ForestModelDegradationScope) SimilarApplications() []string {
+	apps := []string{}
+	for _, ident := range ds.Similar {
+		if ident.Applications == nil {
+			continue
+		}
+		for appName := range ident.Applications {
+			apps = append(apps, appName)
+		}
+	}
+	return common.Unique(apps)
+}
+
+func (ds *ForestModelDegradationScope) Applications() []string {
+	return slices.Collect(maps.Keys(ds.Ident.Applications))
+}
+
+func (ds *ForestModelDegradationScope) ApplicationScores() map[string]int {
+	r := make(map[string]int)
+	for name, _ := range ds.Ident.Applications {
+		r[name] = 0
+	}
+	return r
+}
+
+func (ds *ForestModelDegradationScope) Backends() []string {
+
+	r := []string{}
+	for _, app := range ds.Ident.Applications {
+		r = append(r, app.Backends...)
+	}
+	return common.Unique(r)
+}
+
+func (ds *ForestModelDegradationScope) BackendScores() map[string]int {
+
+	r := make(map[string]int)
+	for _, app := range ds.Ident.Applications {
+		for _, backend := range app.Backends {
+			score, ok := r[backend]
+			if !ok {
+				r[backend] = 0
+			}
+			r[backend] = score + 1
+		}
+	}
+	return r
+}
+
+func (ds *ForestModelDegradationScope) Hosts() []string {
+
+	r := []string{}
+	for _, app := range ds.Ident.Applications {
+		hosts := slices.Collect(maps.Keys(app.Hosts))
+		r = append(r, hosts...)
+	}
+	return common.Unique(r)
+}
+
+func (ds *ForestModelDegradationScope) HostScores() map[string]int {
+
+	r := make(map[string]int)
+	for _, app := range ds.Ident.Applications {
+		hosts := slices.Collect(maps.Keys(app.Hosts))
+		for _, host := range hosts {
+			score, ok := r[host]
+			if !ok {
+				r[host] = 0
+			}
+			r[host] = score + 1
+		}
+	}
+	return r
 }
 
 func (fm *ForestModel) findScopeIdentByDimension(kind, dimension string, idents []*ForestModelDegradationScopeIdent) *ForestModelDegradationScopeIdent {
@@ -1121,7 +1205,7 @@ func (fm *ForestModel) findScopeByDimension(kind, dimension string, scopes []*Fo
 	return nil
 }
 
-func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
+func (fm *ForestModel) setDegradationScopeByDimension(dimensions []string,
 	parentScope *ForestModelDegradationScope, parentIdent *ForestModelDegradationScopeIdent,
 	allFrames []*ForestModelApplicationFrame, degradationframes []*ForestModelApplicationFrame) {
 
@@ -1133,9 +1217,9 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
 		return common.Unique(r)
 	}
 
-	getApplications := func(appFrames []*ForestModelApplicationFrame) map[string]*ForestModelDegradationScopeApplication {
+	getApplications := func(appFrames []*ForestModelApplicationFrame) map[string]*ForestModelDegradationApplicationScope {
 
-		apps := make(map[string]*ForestModelDegradationScopeApplication)
+		apps := make(map[string]*ForestModelDegradationApplicationScope)
 
 		for _, appFrame := range appFrames {
 
@@ -1146,7 +1230,7 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
 			appName := appFrame.Name()
 			app, ok := apps[appName]
 			if !ok {
-				app = &ForestModelDegradationScopeApplication{
+				app = &ForestModelDegradationApplicationScope{
 					Name:    appName,
 					Verdict: appFrame.verdict,
 				}
@@ -1161,7 +1245,7 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
 
 			appHosts := app.Hosts
 			if appHosts == nil {
-				appHosts = make(map[string]*ForestModelDegradationScopeHost)
+				appHosts = make(map[string]*ForestModelDegradationHostScope)
 			}
 
 			for _, hostFrame := range appFrame.hosts {
@@ -1172,7 +1256,7 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
 				hostName := hostFrame.Name()
 				host, ok := appHosts[hostName]
 				if !ok {
-					host = &ForestModelDegradationScopeHost{
+					host = &ForestModelDegradationHostScope{
 						Name:    hostName,
 						Verdict: hostFrame.verdict,
 					}
@@ -1268,7 +1352,7 @@ func (fm *ForestModel) setAppDegradationScopeByDimension(dimensions []string,
 	scopeDims = append(scopeDims, parentIdent.Dimension)
 	scopeDims = common.Unique(scopeDims)
 	for ident, identFrames := range identMapFrames {
-		fm.setAppDegradationScopeByDimension(scopeDims, parentScope, ident, allFrames, identFrames)
+		fm.setDegradationScopeByDimension(scopeDims, parentScope, ident, allFrames, identFrames)
 	}
 }
 
@@ -1280,10 +1364,64 @@ type ForestModelAnomalyRootCause struct {
 }
 
 type ForestModelAnomaly struct {
-	ID        string
-	RootCause ForestModelAnomalyRootCause
-	Scopes    []*ForestModelDegradationScope
+	RootCause *ForestModelAnomalyRootCause
+	Idents    ForestModelDegradationScopeIdents
 }
+
+func NewForestModelAnomaly(kind, name, description string, idents ForestModelDegradationScopeIdents) *ForestModelAnomaly {
+	return &ForestModelAnomaly{
+		RootCause: &ForestModelAnomalyRootCause{
+			Kind:        kind,
+			Name:        name,
+			Description: description,
+		},
+		Idents: idents,
+	}
+}
+
+type ForestModelAnomalies []*ForestModelAnomaly
+
+func (as ForestModelAnomalies) FindByRootCause(rootCause *ForestModelAnomalyRootCause) *ForestModelAnomaly {
+
+	for _, a := range as {
+		if a == nil {
+			continue
+		}
+		if a.RootCause == rootCause {
+			return a
+		}
+		if a.RootCause != nil && rootCause != nil &&
+			a.RootCause.Kind == rootCause.Kind &&
+			a.RootCause.Name == rootCause.Name {
+			return a
+		}
+	}
+	return nil
+}
+
+func (as ForestModelAnomalies) Have(anomaly *ForestModelAnomaly) bool {
+	if slices.Contains(as, anomaly) {
+		return true
+	}
+	a := as.FindByRootCause(anomaly.RootCause)
+	return a != nil
+}
+
+type ForestModelDegradationApplicationScore struct {
+	Application *ForestModelDegradationApplicationScope
+	Score       int
+	Idents      ForestModelDegradationScopeIdents
+}
+
+type ForestModelDegradationApplicationScores []*ForestModelDegradationApplicationScore
+
+type ForestModelDegradationHostScore struct {
+	Host   *ForestModelDegradationHostScope
+	Score  int
+	Idents ForestModelDegradationScopeIdents
+}
+
+type ForestModelDegradationHostScores []*ForestModelDegradationHostScore
 
 func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOnFrame) error {
 
@@ -1412,8 +1550,25 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 		return r
 	}
 
+	// define a function to get all host frames from syncFrames
+	/*getHostFrames := func(names []string) []*ForestModelHostFrame {
+		r := []*ForestModelHostFrame{}
+		syncFrames.Range(func(key, value any) bool {
+			hostFrame, ok := value.(*ForestModelHostFrame)
+			if ok {
+				if len(names) > 0 && !slices.Contains(names, hostFrame.Name()) {
+					return true
+				}
+				r = append(r, hostFrame)
+			}
+			return true
+		})
+		return r
+	}*/
+
 	// get all application frames from syncFrames
 	allAppFrames := getAppFrames([]string{})
+	//allHostFrames := getHostFrames([]string{})
 
 	// set backends app frames for each application frame
 	for _, appFrame := range allAppFrames {
@@ -1437,7 +1592,7 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 	}
 
 	// set degradation scopes based on dimensions
-	scopes := []*ForestModelDegradationScope{}
+	allScopes := ForestModelDegradationScopes{}
 	for _, kind := range fm.options.Dimensions {
 
 		ds := fm.findAppDegradationsByKind(kind, allAppFrames)
@@ -1452,13 +1607,12 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 				continue
 			}
 
-			scope := fm.findScopeByDimension(kind, dim, scopes)
+			scope := fm.findScopeByDimension(kind, dim, allScopes)
 			if scope != nil {
 				continue
 			}
 
 			scope = &ForestModelDegradationScope{
-				ID: len(scopes) + 1,
 				Ident: &ForestModelDegradationScopeIdent{
 					Kind:      kind,
 					Dimension: dim,
@@ -1467,54 +1621,158 @@ func (fm *ForestModel) detect(data common.DataSourceData, onFrame common.ModelOn
 				Total: d.Total,
 			}
 			scope.Mass = scope.Total > 1 && scope.Ratio() >= fm.options.DegradationMass
-			fm.setAppDegradationScopeByDimension([]string{dim}, scope, scope.Ident, allAppFrames, d.Frames)
-			scopes = append(scopes, scope)
+			fm.setDegradationScopeByDimension([]string{dim}, scope, scope.Ident, allAppFrames, d.Frames)
+			allScopes = append(allScopes, scope)
 		}
 	}
 
-	lScopes := len(scopes)
+	lScopes := len(allScopes)
 	if lScopes > 0 {
 		fm.logger.Debug("%s: Found %d degradation scopes", fm.Name(), lScopes)
 	}
 
-	//anomalies := []*ForestModelAnomaly{}
+	// 3. check backends among all scopes, probably it's one anomaly assuming that the backend is shared, if not then it's probably a backend issue for this scope only
+	// 4. check hosts among all scopes, probably it's one anomaly assuming that the host is shared, if not then it's probably a host issue for this scope only
+	// 5. check applications among all scopes, probably it's one anomaly assuming that the application is affected
 
-	for _, scope := range scopes {
-		ident := scope.Ident
-		if scope.Mass {
-			fm.logger.Debug("%s: Mass #%d.0 %s/%s (%d/%d) similar=%d", fm.Name(), scope.ID, ident.Kind, ident.Dimension, scope.Found, scope.Total, len(scope.Similar))
-			// need to check the kind/dimension by extra model (site/rack/server) etc
-			/*anomaly := &ForestModelAnomaly{
-				ID: fmt.Sprintf("%s/%s", ident.Kind, ident.Dimension),
-				RootCause: ForestModelAnomalyRootCause{
-				}
-				Scopes: []*ForestModelDegradationScope{scope},
+	// build scores for applications based on the scope, considering similar scopes
+	scoreApplications := func(scope *ForestModelDegradationScope, scopes ForestModelDegradationScopes, minScore int) ForestModelDegradationApplicationScores {
+
+		r := ForestModelDegradationApplicationScores{}
+		for name, app := range scope.Ident.Applications {
+
+			// add defult score from the current ident
+			score := &ForestModelDegradationApplicationScore{
+				Application: app,
+				Score:       0,
+				Idents:      []*ForestModelDegradationScopeIdent{scope.Ident},
 			}
-			anomalies = append(anomalies, anomaly)*/
-		} else {
-			fm.logger.Debug("%s: Some #%d.0 %s/%s (%d/%d) similar=%d", fm.Name(), scope.ID, ident.Kind, ident.Dimension, scope.Found, scope.Total, len(scope.Similar))
-			// finding the root cause system
-			// 1. check app hosts if there is any issue => then host is the root cause, if not then check app backends
-			// 2. check app backends if there is any issue => then backend is the root cause if there is no issue on it's hosts and no other backends
-			// grouping anomalies
-			// 3. check backends among all scopes, probably it's one anomaly assuming that the backend is shared, if not then it's probably a backend issue for this scope only
-			// 4. check hosts among all scopes, probably it's one anomaly assuming that the host is shared, if not then it's probably a host issue for this scope only
-			// 5. check applications among all scopes, probably it's one anomaly assuming that the application is affected
-			// ideally anomaly is the group of applications and their hosts, which are a possible root cause
-			cnt := 0
-			for _, appScope := range ident.Applications {
-				cnt++
-				category := common.CaseCategoryToString(appScope.Verdict.Category())
-				impact := common.CaseImpactToString(appScope.Verdict.Impact())
-				score := fmt.Sprintf("%d", appScope.Verdict.Score())
-				verdict := fmt.Sprintf("%s/%s/%s", category, impact, score)
-				if len(appScope.Backends) > 0 {
-					fm.logger.Debug("%s: Some #%d.%d application/%s (%s) => %s", fm.Name(), scope.ID, cnt, appScope.Name, verdict, appScope.Backends)
-				} else {
-					fm.logger.Debug("%s: Some #%d.%d application/%s (%s)", fm.Name(), scope.ID, cnt, appScope.Name, verdict)
+			r = append(r, score)
+
+			// add scores for the app from other scopes
+			for _, sc := range scopes {
+				if scope == sc {
+					continue
+				}
+				apps := sc.Applications()
+				if !slices.Contains(apps, name) {
+					continue
+				}
+				score.Score = score.Score + 1
+				if slices.Contains(score.Idents, sc.Ident) {
+					continue
+				}
+				score.Idents = append(score.Idents, sc.Ident)
+			}
+
+			// add score for the app from similar idents
+			for _, sident := range scope.Similar {
+				for _, sapp := range sident.Applications {
+					if sapp.Name != name {
+						continue
+					}
+					score.Score = score.Score + 1
+					if slices.Contains(score.Idents, sident) {
+						continue
+					}
+					score.Idents = append(score.Idents, sident)
 				}
 			}
 		}
+		// delete less than min score
+		r = slices.DeleteFunc(r, func(a *ForestModelDegradationApplicationScore) bool {
+			return a.Score < minScore
+		})
+		// sort scores descending
+		slices.SortFunc(r, func(a, b *ForestModelDegradationApplicationScore) int {
+			return cmp.Compare(b.Score, a.Score)
+		})
+		return r
+	}
+
+	/*findDegradedHosts := func(app *ForestModelDegradationApplicationScope) ForestModelDegradationHostScopes {
+		r := ForestModelDegradationHostScopes{}
+		return r
+	}*/
+
+	// if there are no backends, check hosts. if there are no degraded hosts, the application itself is the root cause.
+	// check hosts if there are degraded and probably applications from other scopes are there, if no other applications degraded on it apart from main one, the host itself is the root cause
+	// if there are backends, consider the most frequent is the root cause and try to check it accordingly starting from the begining
+
+	findLocalAnomalyByScore := func(score *ForestModelDegradationApplicationScore) *ForestModelAnomaly {
+
+		/*backends := score.Application.Backends
+		if len(backends) == 0 {
+			hosts := findDegradedHosts(score.Application)
+			if len(hosts) == 0 {
+				return NewForestModelAnomaly(ForestModelKindApplication, score.Application.Name, score.Idents)
+			}
+			host := hosts[0] // need to score them
+			return NewForestModelAnomaly(ForestModelKindHost, host.Name, score.Idents)
+		}
+		backend := backends[0] // need to score them, and find extra idents
+		return NewForestModelAnomaly(ForestModelKindBackend, backend, score.Idents)*/
+		return NewForestModelAnomaly(ForestModelKindApplication, score.Application.Name, score.Application.Verdict.Description(), score.Idents)
+	}
+
+	findLocalAnomalies := func(scope *ForestModelDegradationScope, scopes ForestModelDegradationScopes, anomalies ForestModelAnomalies) ForestModelAnomalies {
+
+		r := ForestModelAnomalies{}
+		scores := scoreApplications(scope, scopes, 1)
+		if len(scores) == 0 {
+			return r
+		}
+
+		for _, score := range scores {
+			anomaly := findLocalAnomalyByScore(score)
+			if !anomalies.Have(anomaly) {
+				r = append(r, anomaly)
+			}
+		}
+		return r
+	}
+
+	findAnomalies := func(scope *ForestModelDegradationScope, scopes ForestModelDegradationScopes, anomalies ForestModelAnomalies) ForestModelAnomalies {
+		if scope.Mass {
+			idents := ForestModelDegradationScopeIdents{scope.Ident}
+			idents = append(idents, scope.Similar...)
+			a := NewForestModelAnomaly(scope.Ident.Kind, scope.Ident.Dimension, "", idents)
+			return ForestModelAnomalies{a}
+		}
+		return findLocalAnomalies(scope, scopes, anomalies)
+	}
+
+	allAnomalies := ForestModelAnomalies{}
+
+	for _, scope := range allScopes {
+
+		anomalies := findAnomalies(scope, allScopes, allAnomalies)
+
+		ident := scope.Ident
+		if scope.Mass {
+			fm.logger.Debug("%s: Mass scope %s/%s (%d/%d) similar=%d", fm.Name(), ident.Kind, ident.Dimension, scope.Found, scope.Total, len(scope.Similar))
+		} else {
+			fm.logger.Debug("%s: Local scope %s/%s (%d/%d) similar=%d", fm.Name(), ident.Kind, ident.Dimension, scope.Found, scope.Total, len(scope.Similar))
+		}
+
+		if len(anomalies) > 0 {
+			allAnomalies = append(allAnomalies, anomalies...)
+		}
+
+		/*cnt := 0
+		for _, appScope := range ident.Applications {
+			cnt++
+			category := common.CaseCategoryToString(appScope.Verdict.Category())
+			impact := common.CaseImpactToString(appScope.Verdict.Impact())
+			score := fmt.Sprintf("%d", appScope.Verdict.Score())
+			verdict := fmt.Sprintf("%s/%s/%s", category, impact, score)
+			if len(appScope.Backends) > 0 {
+				fm.logger.Debug("%s: Some #%d application/%s (%s) => %s", fm.Name(), cnt, appScope.Name, verdict, appScope.Backends)
+			} else {
+				fm.logger.Debug("%s: Some #%d application/%s (%s)", fm.Name(), cnt, appScope.Name, verdict)
+			}
+		}*/
+
 	}
 
 	return err
